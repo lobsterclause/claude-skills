@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# test_budget_diff.sh — fixture tests for scripts/budget_diff.sh, and for the
+# text lanes of run_reviewers.sh that call it.
+#
+# Offline, no network, no real reviewer CLIs: kimi is a PATH shim (same
+# pattern as test_file_context.sh); the git repo is created in a temp dir.
+#
+# Run:  bash tests/test_budget_diff.sh          (from the skill root or anywhere)
+# Exit: 0 all green, 1 any failure.
+#
+# Portability: macOS bash 3.2 + ubuntu bash 5; needs git, jq, and a coreutils
+# timeout (gtimeout on macOS via brew).
+
+set -uo pipefail
+
+SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+S="$SKILL_DIR/scripts"
+B="$S/budget_diff.sh"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+export CROSS_REVIEW_STATE_DIR="$T/state"
+. "$SKILL_DIR/tests/legacy_fleet_env.sh"
+
+PASS=0
+FAIL=0
+ok()  { echo "  ok   $1"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL $1"; FAIL=$((FAIL + 1)); }
+assert_eq() {
+  if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1 (got: '$2' want: '$3')"; fi
+}
+assert_contains() {
+  if [[ "$2" == *"$3"* ]]; then ok "$1"; else bad "$1 (no '$3' in output)"; fi
+}
+assert_not_contains() {
+  if [[ "$2" != *"$3"* ]]; then ok "$1"; else bad "$1 (unexpectedly found '$3')"; fi
+}
+
+[[ -f "$B" ]] || { echo "FATAL: $B missing"; exit 1; }
+
+# ── Fixture repo ────────────────────────────────────────────────────────────
+# git prints files in path order, so the diff reads:
+#   README.md        prose, 60 lines added
+#   dead.ts          deleted, 300 lines
+#   pnpm-lock.yaml   lockfile, 500 lines added
+#   src/big.ts       source, 200 lines added
+#   src/small.ts     source, 5 lines added
+#   test/__snapshots__/a.snap   snapshot, 100 lines added
+# With `head -n 400` a reviewer sees the README, the deleted file and part of
+# the lockfile, and no source at all.
+REPO="$T/repo"; mkdir -p "$REPO"
+lines() { # <count> <marker>
+  local i=1
+  while [[ $i -le $1 ]]; do echo "$2 line $i"; i=$((i + 1)); done
+}
+(
+  cd "$REPO" || exit 1
+  git init -q -b main 2>/dev/null || git init -q
+  mkdir -p src test/__snapshots__
+  echo "readme" >README.md
+  lines 300 DEAD_MARKER >dead.ts
+  echo "lock" >pnpm-lock.yaml
+  echo "big" >src/big.ts
+  echo "small" >src/small.ts
+  echo "snap" >test/__snapshots__/a.snap
+  git add .
+  git -c user.email=t@t -c user.name=t commit -qm init
+  git checkout -qb feat
+  lines 60 PROSE_MARKER >>README.md
+  git rm -q dead.ts
+  lines 500 LOCK_MARKER >>pnpm-lock.yaml
+  lines 200 BIG_MARKER >>src/big.ts
+  lines 5 SMALL_MARKER >>src/small.ts
+  lines 100 SNAP_MARKER >>test/__snapshots__/a.snap
+  git add .
+  git -c user.email=t@t -c user.name=t commit -qm change
+)
+FULL="$T/full.diff"
+( cd "$REPO" && git diff main...HEAD ) >"$FULL"
+TOTAL="$(wc -l <"$FULL" | tr -d ' ')"
+
+echo "── a diff that fits is passed through unchanged ──"
+bash "$B" 100000 "$T/n0" <"$FULL" >"$T/o0"; rc=$?
+assert_eq "exit 0" "$rc" "0"
+if cmp -s "$FULL" "$T/o0"; then ok "output is byte-identical to the input"; else bad "output differs from the input"; fi
+assert_eq "the note is empty" "$(cat "$T/n0")" ""
+bash "$B" "$TOTAL" "$T/n0b" <"$FULL" >"$T/o0b"
+if cmp -s "$FULL" "$T/o0b"; then ok "a diff of exactly the cap is passed through"; else bad "a diff of exactly the cap was changed"; fi
+
+echo "── control: head -n at this cap shows no source ──"
+HEAD_OUT="$(head -n 400 "$FULL")"
+assert_not_contains "head -n 400 never reaches src/small.ts" "$HEAD_OUT" "SMALL_MARKER"
+assert_not_contains "head -n 400 never reaches src/big.ts" "$HEAD_OUT" "BIG_MARKER"
+
+echo "── over the cap: source first, whole files, the rest named ──"
+bash "$B" 400 "$T/n1" <"$FULL" >"$T/o1"; rc=$?
+OUT="$(cat "$T/o1")"; NOTE="$(cat "$T/n1")"
+assert_eq "exit 0" "$rc" "0"
+OUT_LINES="$(wc -l <"$T/o1" | tr -d ' ')"
+if [[ "$OUT_LINES" -le 400 ]]; then ok "output is within the cap ($OUT_LINES lines)"; else bad "output is $OUT_LINES lines, over the cap of 400"; fi
+assert_contains "src/small.ts is shown" "$OUT" "SMALL_MARKER line 5"
+assert_contains "src/big.ts is shown to its last line" "$OUT" "BIG_MARKER line 200"
+assert_contains "the prose file is shown after the source" "$OUT" "PROSE_MARKER line 60"
+case "$OUT" in
+  *BIG_MARKER*PROSE_MARKER*) ok "source comes before prose" ;;
+  *) bad "source does not come before prose" ;;
+esac
+assert_not_contains "the lockfile is not shown" "$OUT" "LOCK_MARKER"
+assert_not_contains "the deleted file's body is not shown" "$OUT" "DEAD_MARKER"
+# the 100-line snapshot fits in what is left after source and prose, although
+# the 500-line lockfile ahead of it in the same tier does not
+assert_contains "a later file that fits is shown after one that does not" "$OUT" "SNAP_MARKER line 100"
+assert_contains "the note says the review is incomplete" "$NOTE" "INCOMPLETE"
+assert_contains "the note gives the real size and the cap" "$NOTE" "the diff is $TOTAL lines, over the 400-line cap"
+assert_contains "the note names the file left out, with its size" "$NOTE" "Changed but not shown: pnpm-lock.yaml ("
+assert_contains "the note names the deleted file" "$NOTE" "Deleted on this branch (body not shown): dead.ts"
+assert_not_contains "a file that is shown is not listed as left out" "$NOTE" "src/big.ts"
+
+echo "── a file that does not fit is left out whole, and a smaller one still goes in ──"
+# cap 150: src/big.ts (200+ lines) cannot fit; src/small.ts and README.md can
+bash "$B" 150 "$T/n2" <"$FULL" >"$T/o2"
+OUT="$(cat "$T/o2")"; NOTE="$(cat "$T/n2")"
+assert_not_contains "no part of src/big.ts is shown" "$OUT" "BIG_MARKER"
+assert_contains "src/small.ts is still shown" "$OUT" "SMALL_MARKER line 5"
+assert_contains "README.md is still shown" "$OUT" "PROSE_MARKER line 60"
+assert_contains "src/big.ts is named as left out" "$NOTE" "src/big.ts ("
+assert_not_contains "nothing is reported cut short" "$NOTE" "Cut short"
+
+echo "── nothing fits whole: the head of the first source file is shown ──"
+( cd "$REPO" && git diff main...HEAD -- src/big.ts pnpm-lock.yaml ) >"$T/two.diff"
+bash "$B" 50 "$T/n3" <"$T/two.diff" >"$T/o3"
+OUT="$(cat "$T/o3")"; NOTE="$(cat "$T/n3")"
+assert_eq "exactly the cap is shown" "$(wc -l <"$T/o3" | tr -d ' ')" "50"
+assert_contains "it is the source file, not the lockfile that sorts first" "$OUT" "BIG_MARKER line 1"
+assert_not_contains "the lockfile is not shown" "$OUT" "LOCK_MARKER"
+assert_contains "the note says which file was cut short" "$NOTE" "Cut short: src/big.ts (first 50 of "
+
+echo "── a long list of names is capped ──"
+{
+  i=1
+  while [[ $i -le 45 ]]; do
+    printf 'diff --git a/gen/f%d.snap b/gen/f%d.snap\n--- a/gen/f%d.snap\n+++ b/gen/f%d.snap\n@@ -1 +1,3 @@\n x\n+a\n+b\n' "$i" "$i" "$i" "$i"
+    i=$((i + 1))
+  done
+} >"$T/many.diff"
+# 45 sections of 7 lines; cap 7 shows one and leaves 44 out
+bash "$B" 7 "$T/n4" <"$T/many.diff" >"$T/o4"
+NOTE="$(cat "$T/n4")"
+assert_contains "the first 40 names are listed" "$NOTE" "gen/f41.snap"
+assert_not_contains "the 41st left-out name is not" "$NOTE" "gen/f42.snap"
+assert_contains "and the remainder is counted" "$NOTE" "and 4 more"
+
+echo "── bad arguments ──"
+bash "$B" abc </dev/null >/dev/null 2>&1; assert_eq "a cap that is not a number exits 2" "$?" "2"
+bash "$B" 0 </dev/null >/dev/null 2>&1; assert_eq "a cap of 0 exits 2" "$?" "2"
+bash "$B" 10 </dev/null >"$T/o5"; assert_eq "an empty diff exits 0" "$?" "0"
+assert_eq "and prints nothing" "$(cat "$T/o5")" ""
+
+# ── The kimi lane uses it ───────────────────────────────────────────────────
+echo "── run_reviewers.sh: an over-cap diff reaches the reviewer packed by priority ──"
+command -v jq >/dev/null 2>&1 || { echo "jq required to run these tests" >&2; exit 1; }
+mkdir -p "$T/bin" "$T/home"
+export PATH="$T/bin:$PATH"
+export CROSS_REVIEW_TOOL_MODE=off
+export HOME="$T/home"
+cat >"$T/bin/kimi" <<SHIM
+#!/bin/sh
+cat > "$T/kimi_prompt.txt"
+printf '## Critical\nNone.\n\n## High\nNone. Clean - no findings.\n'
+SHIM
+chmod +x "$T/bin/kimi"
+# The lane's cap is 8000 lines. Grow the lockfile past it; the source stays small.
+(
+  cd "$REPO" || exit 1
+  lines 9000 HUGE_LOCK_MARKER >>pnpm-lock.yaml
+  git add .
+  git -c user.email=t@t -c user.name=t commit -qm "big lockfile"
+)
+( cd "$REPO" && bash "$S/run_reviewers.sh" --base main --out "$T/rr" --reviewers kimi \
+    --timeout-kimi 30 --context-mode diff >"$T/rr.log" 2>&1 )
+KIMI="$(cat "$T/kimi_prompt.txt" 2>/dev/null || echo MISSING_CAPTURE)"
+assert_contains "the source change reaches the reviewer" "$KIMI" "SMALL_MARKER line 5"
+assert_contains "so does the larger source file" "$KIMI" "BIG_MARKER line 200"
+assert_not_contains "the oversized lockfile does not" "$KIMI" "HUGE_LOCK_MARKER"
+assert_contains "the prompt says what was left out" "$KIMI" "Changed but not shown: pnpm-lock.yaml ("
+assert_eq "the meta still records the round as truncated" "$(jq -r '.truncated' "$T/rr/kimi.meta.json" 2>/dev/null)" "true"
+
+echo
+echo "budget_diff: $PASS passed, $FAIL failed"
+[[ "$FAIL" -eq 0 ]]
