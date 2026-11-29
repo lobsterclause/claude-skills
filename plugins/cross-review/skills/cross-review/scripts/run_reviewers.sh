@@ -1775,30 +1775,35 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # If that helper is missing or fails, this falls back to the first <cap_lines>
 # lines, which is what every lane did before.
 budgeted_diff() {
-  local cap="$1" full note_file note=""
+  local cap="$1" full_file note_file note=""
+  full_file="$(mktemp)"
   # budget_diff.sh reads plain `diff --git a/… b/…` headers, so the user's
-  # color.ui, diff.noprefix, diff.mnemonicPrefix and external diff driver are
-  # overridden here.
-  full="$(git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-color --no-ext-diff \
-    --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null || true)"
-  if [[ -z "$full" ]]; then
+  # color.ui, diff.noprefix, diff.mnemonicPrefix, diff.submodule and external
+  # diff driver are overridden here. The diff goes to a file, not a variable:
+  # only the part that will be shown is held in memory.
+  git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-color --no-ext-diff \
+    --submodule=short --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD \
+    ${ps_args[@]+"${ps_args[@]}"} >"$full_file" 2>/dev/null || true
+  if [[ ! -s "$full_file" ]]; then
+    rm -f "$full_file"
     BD_DIFF=""; BD_TOTAL=0; BD_NOTE=""
     return 0
   fi
-  BD_TOTAL="$(printf '%s\n' "$full" | wc -l | tr -d ' ')"
+  BD_TOTAL="$(wc -l <"$full_file" | tr -d ' ')"
   if [[ "${BD_TOTAL:-0}" -le "$cap" ]]; then
-    BD_DIFF="$full"; BD_NOTE=""
+    BD_DIFF="$(cat "$full_file")"; BD_NOTE=""
+    rm -f "$full_file"
     return 0
   fi
   note_file="$(mktemp)"
-  if BD_DIFF="$(printf '%s\n' "$full" | bash "$script_dir/budget_diff.sh" "$cap" "$note_file" 2>/dev/null)" \
+  if BD_DIFF="$(bash "$script_dir/budget_diff.sh" "$cap" "$note_file" <"$full_file" 2>/dev/null)" \
     && [[ -n "$BD_DIFF" && -s "$note_file" ]]; then
     note="$(cat "$note_file")"
   else
-    BD_DIFF="$(printf '%s\n' "$full" | head -n "$cap" || true)"
+    BD_DIFF="$(head -n "$cap" "$full_file" || true)"
     note="[WARNING: diff truncated to first $cap of $BD_TOTAL lines. Your review will be INCOMPLETE — the tail of the patch is not shown. Note this limitation in your findings.]"
   fi
-  rm -f "$note_file"
+  rm -f "$note_file" "$full_file"
   BD_NOTE="
 
 $note"
