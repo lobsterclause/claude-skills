@@ -14,9 +14,14 @@
 #      maps, SVG
 # Inside a tier the files keep git's order. A file that does not fit is left
 # out whole and the next one is tried: half a file invites findings about the
-# half that is missing. The body of a file the branch deletes is never shown;
-# its name is listed. If the first file alone is over the budget, its first
-# <cap> lines are shown and the note says so.
+# half that is missing. The one exception: when no source file fits whole,
+# the first <cap> lines of the first one are shown and the note says so, so
+# a reviewer is never handed only prose or a lockfile while the code changed.
+# The body of a file the branch deletes is never shown: its header goes in
+# last, if there is room, and its name is listed either way.
+#
+# The input must be plain `git diff` output with the a/ and b/ prefixes:
+# no colour, no diff.noprefix. run_reviewers.sh asks git for exactly that.
 #
 # The idea is pr-agent's "compression strategy" (language-prioritised,
 # additions over deletions, the rest listed by name), on lines, not tokens.
@@ -56,10 +61,22 @@ function tier_of(path,   p) {
   return 1
 }
 function name_of(header,   p) {
+  # A guess, kept only for a section with no ---/+++ or rename line (a mode
+  # change, a binary file): the header does not quote a path with a space in
+  # it, so " b/" may sit inside a name.
   p = header
   sub(/^diff --git /, "", p)
-  sub(/^.* "?b\//, "", p)     # greedy: the last " b/" starts the new path
+  sub(/^.* "?b\//, "", p)
   sub(/"$/, "", p)
+  return p
+}
+function path_of(text, prefix,   p) {
+  # a ---/+++ line: git ends a name holding a space with a tab, and quotes
+  # one with special characters
+  p = text
+  sub(/\t.*$/, "", p)
+  if (p ~ /^".*"$/) p = substr(p, 2, length(p) - 2)
+  if (index(p, prefix) == 1) p = substr(p, length(prefix) + 1)
   return p
 }
 function add(list, count, item) {
@@ -77,13 +94,20 @@ function more(list, count) {
     s++
     start[s] = n
     name[s] = name_of($0)
+    next
   } else if (s == 0) {
     # text before any file header: keep it as a section of its own
     s = 1
     start[1] = 1
     name[1] = "(preamble)"
   }
+  if (hunk[s]) next
+  # the header of a section, before its first hunk
+  if ($0 ~ /^@@ /) { hunk[s] = 1; head[s] = n - start[s]; next }
   if ($0 ~ /^deleted file mode /) deleted[s] = 1
+  else if ($0 ~ /^rename to /) name[s] = path_of(substr($0, 11), "")
+  else if ($0 ~ /^\+\+\+ / && $0 !~ /^\+\+\+ \/dev\/null/) name[s] = path_of(substr($0, 5), "b/")
+  else if ($0 ~ /^--- / && $0 !~ /^--- \/dev\/null/ && deleted[s]) name[s] = path_of(substr($0, 5), "a/")
 }
 END {
   if (n <= cap) {
@@ -97,7 +121,9 @@ END {
   }
   used = 0
   shown = 0
+  cut = ""
   for (t = 1; t <= 3; t++) {
+    first = 0
     for (k = 1; k <= s; k++) {
       if (tier[k] != t || deleted[k]) continue
       if (first == 0) first = k
@@ -108,13 +134,23 @@ END {
         shown++
       }
     }
+    if (shown == 0 && first > 0) {
+      # nothing of this tier fits whole, and nothing is shown yet: the head
+      # of its first file takes the whole budget
+      for (i = start[first]; i < start[first] + cap; i++) print line[i]
+      show[first] = 1
+      shown++
+      used = cap
+      cut = name[first] " (first " cap " of " len[first] " lines)"
+    }
   }
-  cut = ""
-  if (shown == 0 && first > 0) {
-    # nothing fits whole: show the head of the first file by priority
-    for (i = start[first]; i < start[first] + cap; i++) print line[i]
-    show[first] = 1
-    cut = name[first] " (first " cap " of " len[first] " lines)"
+  # the header of each deleted file, while there is room
+  for (k = 1; k <= s; k++) {
+    if (!deleted[k]) continue
+    h = (hunk[k] ? head[k] : len[k])
+    if (used + h > cap) continue
+    for (i = start[k]; i < start[k] + h; i++) print line[i]
+    used += h
   }
   if (note_file == "") exit 0
   omitted = ""; n_omitted = 0; gone = ""; n_gone = 0

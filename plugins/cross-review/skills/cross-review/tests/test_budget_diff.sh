@@ -134,6 +134,49 @@ assert_contains "it is the source file, not the lockfile that sorts first" "$OUT
 assert_not_contains "the lockfile is not shown" "$OUT" "LOCK_MARKER"
 assert_contains "the note says which file was cut short" "$NOTE" "Cut short: src/big.ts (first 50 of "
 
+echo "── no source file fits, a lockfile would: the source head is still shown ──"
+# cap 150: src/big.ts (200+ lines) does not fit; a 20-line lockfile does
+( cd "$REPO" && git diff main...HEAD -- src/big.ts ) >"$T/src_lock.diff"
+printf 'diff --git a/yarn.lock b/yarn.lock\n--- a/yarn.lock\n+++ b/yarn.lock\n@@ -1 +1,17 @@\n x\n' >>"$T/src_lock.diff"
+i=1; while [[ $i -le 16 ]]; do echo "+SMALL_LOCK_MARKER $i" >>"$T/src_lock.diff"; i=$((i + 1)); done
+bash "$B" 150 "$T/n6" <"$T/src_lock.diff" >"$T/o6"
+OUT="$(cat "$T/o6")"; NOTE="$(cat "$T/n6")"
+assert_contains "the head of the source file is shown" "$OUT" "BIG_MARKER line 1"
+assert_not_contains "the lockfile does not take its place" "$OUT" "SMALL_LOCK_MARKER"
+assert_eq "exactly the cap is shown" "$(wc -l <"$T/o6" | tr -d ' ')" "150"
+assert_contains "the note says the source file was cut short" "$NOTE" "Cut short: src/big.ts (first 150 of "
+assert_contains "and names the lockfile as left out" "$NOTE" "yarn.lock ("
+
+echo "── a diff of deletions only: headers and names, no bodies ──"
+( cd "$REPO" && git diff main...HEAD -- dead.ts ) >"$T/del.diff"
+bash "$B" 100 "$T/n7" <"$T/del.diff" >"$T/o7"; rc=$?
+OUT="$(cat "$T/o7")"; NOTE="$(cat "$T/n7")"
+assert_eq "exit 0" "$rc" "0"
+assert_contains "the header of the deleted file is shown" "$OUT" "deleted file mode"
+assert_not_contains "its body is not" "$OUT" "DEAD_MARKER"
+assert_contains "the note names it" "$NOTE" "Deleted on this branch (body not shown): dead.ts"
+
+echo "── a path with ' b/' inside it keeps its tier ──"
+{
+  # git does not quote a space in the header, and ends the +++ name with a tab
+  printf 'diff --git a/__snapshots__/example b/render.js b/__snapshots__/example b/render.js\n'
+  printf -- '--- a/__snapshots__/example b/render.js\t\n+++ b/__snapshots__/example b/render.js\t\n@@ -1 +1,31 @@\n x\n'
+  i=1; while [[ $i -le 30 ]]; do echo "+SPACED_SNAP_MARKER $i"; i=$((i + 1)); done
+  printf 'diff --git a/src/z.ts b/src/z.ts\n--- a/src/z.ts\n+++ b/src/z.ts\n@@ -1 +1,31 @@\n x\n'
+  i=1; while [[ $i -le 30 ]]; do echo "+Z_SOURCE_MARKER $i"; i=$((i + 1)); done
+} >"$T/spaced.diff"
+bash "$B" 40 "$T/n8" <"$T/spaced.diff" >"$T/o8"
+OUT="$(cat "$T/o8")"; NOTE="$(cat "$T/n8")"
+assert_contains "the source file is the one shown" "$OUT" "Z_SOURCE_MARKER 30"
+assert_not_contains "the snapshot is not" "$OUT" "SPACED_SNAP_MARKER"
+assert_contains "the snapshot is named with its whole path" "$NOTE" "__snapshots__/example b/render.js ("
+# a line of a hunk that looks like a header does not rename the file
+printf 'diff --git a/src/q.ts b/src/q.ts\n--- a/src/q.ts\n+++ b/src/q.ts\n@@ -1,2 +1,2 @@\n--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n' >"$T/fake.diff"
+i=1; while [[ $i -le 30 ]]; do echo "+Q_MARKER $i" >>"$T/fake.diff"; i=$((i + 1)); done
+cat "$T/spaced.diff" >>"$T/fake.diff"
+bash "$B" 10 "$T/n9" <"$T/fake.diff" >"$T/o9"
+assert_contains "a +++ line inside a hunk is not read as a path" "$(cat "$T/n9")" "Cut short: src/q.ts ("
+
 echo "── a long list of names is capped ──"
 {
   i=1
@@ -175,6 +218,9 @@ chmod +x "$T/bin/kimi"
   git add .
   git -c user.email=t@t -c user.name=t commit -qm "big lockfile"
 )
+# The repo's own git settings must not reach the helper: with colour forced or
+# the prefixes off, no header matches and the packing falls back to `head`.
+( cd "$REPO" && git config color.ui always && git config diff.noprefix true )
 ( cd "$REPO" && bash "$S/run_reviewers.sh" --base main --out "$T/rr" --reviewers kimi \
     --timeout-kimi 30 --context-mode diff >"$T/rr.log" 2>&1 )
 KIMI="$(cat "$T/kimi_prompt.txt" 2>/dev/null || echo MISSING_CAPTURE)"

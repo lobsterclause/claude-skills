@@ -1776,7 +1776,11 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # lines, which is what every lane did before.
 budgeted_diff() {
   local cap="$1" full note_file note=""
-  full="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null || true)"
+  # budget_diff.sh reads plain `diff --git a/… b/…` headers, so the user's
+  # color.ui, diff.noprefix, diff.mnemonicPrefix and external diff driver are
+  # overridden here.
+  full="$(git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-color --no-ext-diff \
+    --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null || true)"
   if [[ -z "$full" ]]; then
     BD_DIFF=""; BD_TOTAL=0; BD_NOTE=""
     return 0
