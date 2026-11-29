@@ -1775,15 +1775,33 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # If that helper is missing or fails, this falls back to the first <cap_lines>
 # lines, which is what every lane did before.
 budgeted_diff() {
-  local cap="$1" full_file note_file note=""
-  full_file="$(mktemp)"
+  local cap="$1" full_file note_file note="" full
   # budget_diff.sh reads plain `diff --git a/… b/…` headers, so the user's
   # color.ui, diff.noprefix, diff.mnemonicPrefix, diff.submodule and external
   # diff driver are overridden here. The diff goes to a file, not a variable:
   # only the part that will be shown is held in memory.
-  git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-color --no-ext-diff \
-    --submodule=short --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD \
-    ${ps_args[@]+"${ps_args[@]}"} >"$full_file" 2>/dev/null || true
+  local -a gd=(git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-color --no-ext-diff
+    --submodule=short --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD)
+  if ! full_file="$(mktemp 2>/dev/null)" \
+    || ! "${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} >"$full_file" 2>/dev/null; then
+    # No temp file, or the write failed (a full disk): a partial file must
+    # not pass for the whole diff. Do what the lanes did before: hold the
+    # diff in memory and cut it at the cap.
+    [[ -n "${full_file:-}" ]] && rm -f "$full_file"
+    full="$("${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null || true)"
+    BD_DIFF=""; BD_TOTAL=0; BD_NOTE=""
+    [[ -n "$full" ]] || return 0
+    BD_TOTAL="$(printf '%s\n' "$full" | wc -l | tr -d ' ')"
+    if [[ "$BD_TOTAL" -le "$cap" ]]; then
+      BD_DIFF="$full"
+      return 0
+    fi
+    BD_DIFF="$(printf '%s\n' "$full" | head -n "$cap" || true)"
+    BD_NOTE="
+
+[WARNING: diff truncated to first $cap of $BD_TOTAL lines. Your review will be INCOMPLETE — the tail of the patch is not shown. Note this limitation in your findings.]"
+    return 0
+  fi
   if [[ ! -s "$full_file" ]]; then
     rm -f "$full_file"
     BD_DIFF=""; BD_TOTAL=0; BD_NOTE=""

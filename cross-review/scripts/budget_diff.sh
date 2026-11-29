@@ -10,13 +10,15 @@
 # This packs WHOLE file sections into the budget in priority order:
 #   1. source and everything else
 #   2. prose (.md .mdx .txt .rst .adoc)
-#   3. generated or low-signal: lockfiles, snapshots, minified files, source
-#      maps, SVG
+#   3. generated or low-signal: lockfiles (*.lock, *.lockfile and the named
+#      ones), snapshots, minified files, source maps, SVG
 # Inside a tier the files keep git's order. A file that does not fit is left
 # out whole and the next one is tried: half a file invites findings about the
 # half that is missing. The one exception: when no source file fits whole,
 # the first <cap> lines of the first one are shown and the note says so, so
 # a reviewer is never handed only prose or a lockfile while the code changed.
+# With no source change, a lower-tier file is cut the same way only when no
+# file of any tier fits whole.
 # The body of a file the branch deletes is never shown: its header goes in
 # last, if there is room, and its name is listed either way.
 #
@@ -67,8 +69,8 @@ cat >"$spool" || exit 2
 awk -v cap="$cap" -v note_file="$note_file" -v list_max="$NOTE_LIST_MAX" '
 function tier_of(path,   p) {
   p = tolower(path)
-  if (p ~ /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|go\.sum|bun\.lockb?)$/) return 3
-  if (p ~ /\.lock$/ || p ~ /\.snap$/ || p ~ /(^|\/)__snapshots__\// ) return 3
+  if (p ~ /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|go\.sum|bun\.lockb?|packages\.lock\.json)$/) return 3
+  if (p ~ /\.lock$/ || p ~ /\.lockfile$/ || p ~ /\.snap$/ || p ~ /(^|\/)__snapshots__\// ) return 3
   if (p ~ /\.min\.(js|css)$/ || p ~ /\.map$/ || p ~ /\.svg$/) return 3
   if (p ~ /\.(md|mdx|txt|rst|adoc)$/) return 2
   return 1
@@ -83,6 +85,10 @@ function name_of(header,   p, len) {
   len = (length(p) - 5) / 2
   if (len >= 1 && len == int(len) && substr(p, 1, 2) == "a/" && substr(p, len + 3, 3) == " b/" && substr(p, 3, len) == substr(p, len + 6))
     return substr(p, 3, len)
+  # the same, with each side quoted: "a/<path>" "b/<path>"
+  len = (length(p) - 9) / 2
+  if (len >= 1 && len == int(len) && substr(p, 1, 3) == "\"a/" && substr(p, len + 4, 5) == "\" \"b/" && substr(p, 4, len) == substr(p, len + 9, len))
+    return substr(p, 4, len)
   sub(/^.* "?b\//, "", p)
   sub(/"$/, "", p)
   return p
@@ -114,6 +120,13 @@ function take(k, from, to) {
   qk[nq] = k; qfrom[nq] = from; qto[nq] = to
   want[k] = 1; wfrom[k] = from; wto[k] = to
 }
+function cut_short(k) {
+  take(k, start[k], start[k] + cap - 1)
+  show[k] = 1
+  shown++
+  used = cap
+  cut = clean(name[k]) " (first " cap " of " len[k] " lines)"
+}
 function plan(   k, t, first, h, j) {
   planned = 1
   if (n <= cap) { whole = 1; return }
@@ -125,7 +138,7 @@ function plan(   k, t, first, h, j) {
   # a file whose type changed is a deletion and an addition of one path
   for (k = 1; k <= s; k++) if (!deleted[k]) live[name[k]] = 1
   for (k = 1; k <= s; k++) if (deleted[k] && (name[k] in live)) replaced[k] = 1
-  used = 0; shown = 0; cut = ""
+  used = 0; shown = 0; cut = ""; anyfirst = 0
   for (t = 1; t <= 3; t++) {
     first = 0
     for (k = 1; k <= s; k++) {
@@ -138,16 +151,13 @@ function plan(   k, t, first, h, j) {
         shown++
       }
     }
-    if (shown == 0 && first > 0) {
-      # nothing of this tier fits whole, and nothing is shown yet: the head
-      # of its first file takes the whole budget
-      take(first, start[first], start[first] + cap - 1)
-      show[first] = 1
-      shown++
-      used = cap
-      cut = clean(name[first]) " (first " cap " of " len[first] " lines)"
-    }
+    if (anyfirst == 0) anyfirst = first
+    # no source file fits whole: the head of the first one takes the whole
+    # budget, before a lower tier can
+    if (t == 1 && shown == 0 && first > 0) cut_short(first)
   }
+  # no source changed and no file of any tier fits whole
+  if (shown == 0 && anyfirst > 0) cut_short(anyfirst)
   # the header of each deleted file, while there is room
   for (k = 1; k <= s; k++) {
     if (!deleted[k]) continue
@@ -176,6 +186,7 @@ NR == FNR {
   if ($0 ~ /^@@ /) { hunk[s] = 1; head[s] = n - start[s]; next }
   if ($0 ~ /^deleted file mode /) deleted[s] = 1
   else if ($0 ~ /^rename to /) name[s] = path_of(substr($0, 11), "")
+  else if ($0 ~ /^copy to /) name[s] = path_of(substr($0, 9), "")
   else if ($0 ~ /^\+\+\+ / && $0 !~ /^\+\+\+ \/dev\/null/) name[s] = path_of(substr($0, 5), "b/")
   else if ($0 ~ /^--- / && $0 !~ /^--- \/dev\/null/ && deleted[s]) name[s] = path_of(substr($0, 5), "a/")
   next

@@ -236,6 +236,35 @@ bash "$B" 200 "$T/n13" <"$T/huge.diff" >"$T/o13"
 assert_eq "only the source file comes out" "$(wc -l <"$T/o13" | tr -d ' ')" "6"
 assert_contains "and the lockfile is named with its size" "$(cat "$T/n13")" "pnpm-lock.yaml (200005 lines)"
 
+echo "── more lockfile names, quoted headers and copies ──"
+{
+  printf 'diff --git a/gradle.lockfile b/gradle.lockfile\n--- a/gradle.lockfile\n+++ b/gradle.lockfile\n@@ -1 +1,31 @@\n x\n'
+  i=1; while [[ $i -le 30 ]]; do echo "+GRADLE_MARKER $i"; i=$((i + 1)); done
+  printf 'diff --git "a/__snapshots__/caf\\303\\251 b/render.js" "b/__snapshots__/caf\\303\\251 b/render.js"\nold mode 100644\nnew mode 100755\n'
+  printf 'diff --git a/src/z.ts b/gen/copy b/z.snap\nsimilarity index 100%%\ncopy from src/z.ts\ncopy to gen/copy b/z.snap\n'
+  printf 'diff --git a/src/z.ts b/src/z.ts\n--- a/src/z.ts\n+++ b/src/z.ts\n@@ -1 +1,31 @@\n x\n'
+  i=1; while [[ $i -le 30 ]]; do echo "+Z_SOURCE_MARKER $i"; i=$((i + 1)); done
+} >"$T/kinds.diff"
+# 77 lines; cap 36 holds the source file (35) only if nothing else is tier 1
+bash "$B" 36 "$T/n14" <"$T/kinds.diff" >"$T/o14"
+OUT="$(cat "$T/o14")"; NOTE="$(cat "$T/n14")"
+assert_contains "the source file is shown whole" "$OUT" "Z_SOURCE_MARKER 30"
+assert_not_contains "gradle.lockfile is not source" "$OUT" "GRADLE_MARKER"
+assert_contains "a quoted mode-only header gives the whole path" "$NOTE" 'caf\303\251 b/render.js (3 lines)'
+assert_contains "a copy is named by its destination" "$NOTE" "gen/copy b/z.snap (4 lines)"
+
+echo "── no source change: a small whole file beats the head of a big prose file ──"
+{
+  printf 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,61 @@\n x\n'
+  i=1; while [[ $i -le 60 ]]; do echo "+BIG_PROSE_MARKER $i"; i=$((i + 1)); done
+  printf 'diff --git a/yarn.lock b/yarn.lock\n--- a/yarn.lock\n+++ b/yarn.lock\n@@ -1 +1,3 @@\n x\n+SMALL_LOCK_MARKER\n+b\n'
+} >"$T/prose.diff"
+bash "$B" 20 "$T/n15" <"$T/prose.diff" >"$T/o15"
+OUT="$(cat "$T/o15")"; NOTE="$(cat "$T/n15")"
+assert_contains "the lockfile that fits is shown whole" "$OUT" "SMALL_LOCK_MARKER"
+assert_not_contains "the prose file is not cut" "$OUT" "BIG_PROSE_MARKER"
+assert_contains "and is named as left out" "$NOTE" "README.md (65 lines)"
+
 echo "── a long list of names is capped ──"
 {
   i=1
