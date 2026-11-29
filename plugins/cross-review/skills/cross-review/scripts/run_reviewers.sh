@@ -1775,28 +1775,30 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # If that helper is missing or fails, this falls back to the first <cap_lines>
 # lines, which is what every lane did before.
 budgeted_diff() {
-  local cap="$1" full_file note_file note="" full
+  local cap="$1" full_file="" note_file note=""
   # budget_diff.sh reads plain `diff --git a/… b/…` headers, so the user's
-  # color.ui, diff.noprefix, diff.mnemonicPrefix, diff.submodule and external
-  # diff driver are overridden here. The diff goes to a file, not a variable:
-  # only the part that will be shown is held in memory.
+  # color.ui, diff.noprefix, diff.mnemonicPrefix and external diff driver are
+  # overridden here. diff.submodule is left alone: a submodule's inline patch
+  # is part of the change, and budget_diff.sh reads its "Submodule" lines.
+  # The diff goes to a file, not a variable: only the part that will be shown
+  # is held in memory. The file is in $bd_scratch, which cleanup_run removes,
+  # so a cancelled round leaves no patch behind.
   local -a gd=(git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-color --no-ext-diff
-    --submodule=short --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD)
-  if ! full_file="$(mktemp 2>/dev/null)" \
+    --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD)
+  if [[ -z "${bd_scratch:-}" ]] \
+    || ! full_file="$(mktemp "$bd_scratch/diff.XXXXXX" 2>/dev/null)" \
     || ! "${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} >"$full_file" 2>/dev/null; then
     # No temp file, or the write failed (a full disk): a partial file must
-    # not pass for the whole diff. Do what the lanes did before: hold the
-    # diff in memory and cut it at the cap.
+    # not pass for the whole diff. Do what the lanes did before: count the
+    # lines and keep the first <cap>, both streamed, so the whole diff is
+    # never held in memory.
     [[ -n "${full_file:-}" ]] && rm -f "$full_file"
-    full="$("${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null || true)"
-    BD_DIFF=""; BD_TOTAL=0; BD_NOTE=""
-    [[ -n "$full" ]] || return 0
-    BD_TOTAL="$(printf '%s\n' "$full" | wc -l | tr -d ' ')"
-    if [[ "$BD_TOTAL" -le "$cap" ]]; then
-      BD_DIFF="$full"
-      return 0
-    fi
-    BD_DIFF="$(printf '%s\n' "$full" | head -n "$cap" || true)"
+    BD_DIFF=""; BD_NOTE=""
+    BD_TOTAL="$("${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l | tr -d ' ' || true)"
+    BD_TOTAL="${BD_TOTAL:-0}"
+    [[ "$BD_TOTAL" -gt 0 ]] || return 0
+    BD_DIFF="$("${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | head -n "$cap" || true)"
+    [[ "$BD_TOTAL" -gt "$cap" ]] || return 0
     BD_NOTE="
 
 [WARNING: diff truncated to first $cap of $BD_TOTAL lines. Your review will be INCOMPLETE — the tail of the patch is not shown. Note this limitation in your findings.]"
@@ -1813,7 +1815,7 @@ budgeted_diff() {
     rm -f "$full_file"
     return 0
   fi
-  note_file="$(mktemp)"
+  note_file="$(mktemp "$bd_scratch/note.XXXXXX")"
   if BD_DIFF="$(bash "$script_dir/budget_diff.sh" "$cap" "$note_file" <"$full_file" 2>/dev/null)" \
     && [[ -n "$BD_DIFF" && -s "$note_file" ]]; then
     note="$(cat "$note_file")"
@@ -3527,8 +3529,13 @@ cleanup_run() {
   cleanup_pids
   remove_agy_shell_gate
   cr_agents_restore
+  [[ -n "${bd_scratch:-}" ]] && rm -rf "$bd_scratch"
 }
 trap cleanup_run EXIT INT TERM
+# Where budgeted_diff spools the branch diff. Made here, after the trap is
+# set, so every exit removes it. Empty when it cannot be made: budgeted_diff
+# then streams the diff and cuts it at the cap.
+bd_scratch="$(mktemp -d 2>/dev/null || true)"
 
 IFS=',' read -ra raw_requested <<<"$reviewers"
 # Dedup. Without this, `--reviewers codex,codex` spawns two processes writing
