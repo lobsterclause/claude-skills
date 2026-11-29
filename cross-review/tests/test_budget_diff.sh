@@ -248,6 +248,24 @@ assert_contains "and it is the only thing left out" "$NOTE" "Changed but not sho
 bash "$B" 3 "$T/n12d" <"$T/sub.diff" >/dev/null
 assert_contains "a submodule left out is named by its path" "$(cat "$T/n12d")" "vendor/other (3 lines)"
 
+# an inner file too big for the cap: its head is shown after the submodule
+# line, which is a summary and not "a source file that fit"
+{
+  printf 'Submodule vendor/lib 1a2b3c4..5d6e7f8:\n'
+  printf 'diff --git a/vendor/lib/big.c b/vendor/lib/big.c\n--- a/vendor/lib/big.c\n+++ b/vendor/lib/big.c\n@@ -1 +1,41 @@\n x\n'
+  i=1; while [[ $i -le 40 ]]; do echo "+BIG_INNER_MARKER $i"; i=$((i + 1)); done
+} >"$T/subbig.diff"
+bash "$B" 20 "$T/n12e" <"$T/subbig.diff" >"$T/o12e"
+assert_contains "an oversized inner file is cut short, not dropped" "$(cat "$T/o12e")" "+BIG_INNER_MARKER 10"
+assert_eq "within the cap" "$(wc -l <"$T/o12e" | tr -d ' ')" "20"
+assert_contains "and the note says so" "$(cat "$T/n12e")" "Cut short: vendor/lib/big.c (first 19 of 45 lines)."
+
+echo "── the diff can be read from a file in place ──"
+bash "$B" 20 "$T/n12f" "$T/subbig.diff" >"$T/o12f" </dev/null
+assert_eq "same output as from stdin" "$(cat "$T/o12f")" "$(cat "$T/o12e")"
+assert_eq "the caller's file is still there" "$(wc -l <"$T/subbig.diff" | tr -d ' ')" "46"
+bash "$B" 20 "$T/n12g" "$T/no-such-file" >/dev/null 2>&1; assert_eq "a missing file exits 2" "$?" "2"
+
 echo "── a diff far over the cap is not held in memory ──"
 # 200,000 lines of lockfile ahead of 5 lines of source: the output is the
 # source only, and the run is fast because one line in a thousand is kept

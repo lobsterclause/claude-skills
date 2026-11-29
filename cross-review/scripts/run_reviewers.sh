@@ -1816,7 +1816,7 @@ budgeted_diff() {
     return 0
   fi
   note_file="$(mktemp "$bd_scratch/note.XXXXXX")"
-  if BD_DIFF="$(bash "$script_dir/budget_diff.sh" "$cap" "$note_file" <"$full_file" 2>/dev/null)" \
+  if BD_DIFF="$(bash "$script_dir/budget_diff.sh" "$cap" "$note_file" "$full_file" 2>/dev/null)" \
     && [[ -n "$BD_DIFF" && -s "$note_file" ]]; then
     note="$(cat "$note_file")"
   else

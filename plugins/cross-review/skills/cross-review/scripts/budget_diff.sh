@@ -44,9 +44,12 @@
 # nothing changes for an ordinary PR (and the cached prompt prefix is the
 # same as before).
 #
-# Usage: budget_diff.sh <cap_lines> [note_file] < full.diff > budgeted.diff
+# Usage: budget_diff.sh <cap_lines> [note_file] [diff_file] > budgeted.diff
 #   note_file  written with a bracketed note naming what was left out; empty
 #              when the diff fits.
+#   diff_file  the diff, when the caller already has it in a file; it is
+#              read in place. Without it the diff is read from stdin and
+#              spooled to a temp file.
 # Exit: 0 done · 2 bad arguments.
 #
 # Portability: macOS bash 3.2 + BWK awk, ubuntu bash 5 + mawk/gawk.
@@ -65,9 +68,14 @@ fi
 # How many file names a list in the note may carry before "and N more".
 NOTE_LIST_MAX=40
 
-spool="$(mktemp)" || exit 2
-trap 'rm -f "$spool"' EXIT
-cat >"$spool" || exit 2
+if [[ -n "${3:-}" ]]; then
+  spool="$3"
+  [[ -r "$spool" ]] || { echo "budget_diff.sh: cannot read $spool" >&2; exit 2; }
+else
+  spool="$(mktemp)" || exit 2
+  trap 'rm -f "$spool"' EXIT
+  cat >"$spool" || exit 2
+fi
 
 awk -v cap="$cap" -v note_file="$note_file" -v list_max="$NOTE_LIST_MAX" '
 function tier_of(path,   p) {
@@ -136,12 +144,15 @@ function take(k, from, to) {
   qk[nq] = k; qfrom[nq] = from; qto[nq] = to
   want[k] = 1; wfrom[k] = from; wto[k] = to
 }
-function cut_short(k) {
-  take(k, start[k], start[k] + cap - 1)
+function cut_short(k,   room) {
+  # the room left: a submodule line may already be in
+  room = cap - used
+  if (room < 1) return
+  take(k, start[k], start[k] + room - 1)
   show[k] = 1
   shown++
   used = cap
-  cut = clean(name[k]) " (first " cap " of " len[k] " lines)"
+  cut = clean(name[k]) " (first " room " of " len[k] " lines)"
 }
 function plan(   k, t, first, h, j) {
   planned = 1
@@ -159,12 +170,14 @@ function plan(   k, t, first, h, j) {
     first = 0
     for (k = 1; k <= s; k++) {
       if (tier[k] != t || deleted[k]) continue
-      if (first == 0) first = k
+      # a submodule line is a summary, not a file: it goes in when it
+      # fits, but it does not count as "a source file was shown"
+      if (first == 0 && !summary[k]) first = k
       if (used + len[k] <= cap) {
         take(k, start[k], stop[k])
         used += len[k]
         show[k] = 1
-        shown++
+        if (!summary[k]) shown++
       }
     }
     if (anyfirst == 0) anyfirst = first
@@ -196,7 +209,7 @@ NR == FNR {
     s++
     start[s] = n
     name[s] = submodule_of($0)
-    hunk[s] = 1; head[s] = 1
+    hunk[s] = 1; head[s] = 1; summary[s] = 1
     next
   } else if (s == 0) {
     # text before any file header: keep it as a section of its own
