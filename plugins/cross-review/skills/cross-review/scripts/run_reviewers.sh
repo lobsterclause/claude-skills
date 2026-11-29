@@ -1763,6 +1763,71 @@ build_review_background() {
 }
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
+
+# budgeted_diff <cap_lines>
+# The branch diff (path-filtered when --paths is set) fitted to <cap_lines>.
+# Sets BD_DIFF (the text to show), BD_TOTAL (lines in the full diff) and
+# BD_NOTE (empty when the diff fits; otherwise two newlines and a bracketed
+# warning that names what was left out).
+#
+# Over the cap, scripts/budget_diff.sh packs whole files by priority, source
+# first, so a lockfile that sorts ahead of src/ no longer uses up the budget.
+# If that helper is missing or fails, this falls back to the first <cap_lines>
+# lines, which is what every lane did before.
+budgeted_diff() {
+  local cap="$1" full_file="" note_file note=""
+  # budget_diff.sh reads plain `diff --git a/… b/…` headers, so the user's
+  # color.ui, diff.noprefix, diff.mnemonicPrefix and external diff driver are
+  # overridden here. diff.submodule is left alone: a submodule's inline patch
+  # is part of the change, and budget_diff.sh reads its "Submodule" lines.
+  # The diff goes to a file, not a variable: only the part that will be shown
+  # is held in memory. The file is in $bd_scratch, which cleanup_run removes,
+  # so a cancelled round leaves no patch behind.
+  local -a gd=(git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-color --no-ext-diff
+    --src-prefix=a/ --dst-prefix=b/ "$base"...HEAD)
+  if [[ -z "${bd_scratch:-}" ]] \
+    || ! full_file="$(mktemp "$bd_scratch/diff.XXXXXX" 2>/dev/null)" \
+    || ! "${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} >"$full_file" 2>/dev/null; then
+    # No temp file, or the write failed (a full disk): a partial file must
+    # not pass for the whole diff. Do what the lanes did before: count the
+    # lines and keep the first <cap>, both streamed, so the whole diff is
+    # never held in memory.
+    [[ -n "${full_file:-}" ]] && rm -f "$full_file"
+    BD_DIFF=""; BD_NOTE=""
+    BD_TOTAL="$("${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l | tr -d ' ' || true)"
+    BD_TOTAL="${BD_TOTAL:-0}"
+    [[ "$BD_TOTAL" -gt 0 ]] || return 0
+    BD_DIFF="$("${gd[@]}" ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | head -n "$cap" || true)"
+    [[ "$BD_TOTAL" -gt "$cap" ]] || return 0
+    BD_NOTE="
+
+[WARNING: diff truncated to first $cap of $BD_TOTAL lines. Your review will be INCOMPLETE — the tail of the patch is not shown. Note this limitation in your findings.]"
+    return 0
+  fi
+  if [[ ! -s "$full_file" ]]; then
+    rm -f "$full_file"
+    BD_DIFF=""; BD_TOTAL=0; BD_NOTE=""
+    return 0
+  fi
+  BD_TOTAL="$(wc -l <"$full_file" | tr -d ' ')"
+  if [[ "${BD_TOTAL:-0}" -le "$cap" ]]; then
+    BD_DIFF="$(cat "$full_file")"; BD_NOTE=""
+    rm -f "$full_file"
+    return 0
+  fi
+  note_file="$(mktemp "$bd_scratch/note.XXXXXX")"
+  if BD_DIFF="$(bash "$script_dir/budget_diff.sh" "$cap" "$note_file" "$full_file" 2>/dev/null)" \
+    && [[ -n "$BD_DIFF" && -s "$note_file" ]]; then
+    note="$(cat "$note_file")"
+  else
+    BD_DIFF="$(head -n "$cap" "$full_file" || true)"
+    note="[WARNING: diff truncated to first $cap of $BD_TOTAL lines. Your review will be INCOMPLETE — the tail of the patch is not shown. Note this limitation in your findings.]"
+  fi
+  rm -f "$note_file" "$full_file"
+  BD_NOTE="
+
+$note"
+}
 prompt_file="$script_dir/../references/review_prompt.txt"
 
 # Note: review_prompt is used by antigravity, gemini-pro, AND kimi (all three
@@ -1975,17 +2040,17 @@ run_codex() {
   if [[ -n "$paths_list" && "$codex_paths_mode" == "prompt" ]]; then
     # PATH-SCOPED ROUND. `codex exec review --base` does its own diffing and
     # cannot be path-filtered, and --base and a positional PROMPT are mutually
-    # exclusive. So: drop --base, embed the FILTERED diff (same 8000-line cap
-    # as the other lanes) in an explicit prompt and feed it on stdin (`-`), the
+    # exclusive. So: drop --base, embed the FILTERED diff (same 8000-line
+    # budget as the other lanes) in an explicit prompt and feed it on stdin (`-`), the
     # pattern SKILL.md / cli_flags.md describe. Workspace access is unchanged:
     # same sandbox/approval config, so codex still reads surrounding files.
-    local cx_diff cx_total cx_note="" cx_prompt_file
-    cx_diff="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | head -n 8000 || true)"
-    cx_total="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l | tr -d ' ')"
-    if [[ "${cx_total:-0}" -gt 8000 ]]; then
-      cx_note="
+    local cx_diff cx_note="" cx_prompt_file
+    budgeted_diff 8000
+    cx_diff="$BD_DIFF"
+    if [[ -n "$BD_NOTE" ]]; then
+      cx_note="$BD_NOTE
 
-[WARNING: diff truncated to first 8000 of $cx_total lines. Read the remaining in-scope changes yourself with: git diff $base...HEAD ${ps_args[*]}]"
+[Read the in-scope changes that are not shown yourself with: git diff $base...HEAD ${ps_args[*]}]"
     fi
     cx_diff="${cx_diff//<\/diff>/< /diff>}"
     cx_prompt_file="$(mktemp)"
@@ -2208,17 +2273,11 @@ run_openrouter_reviewer() {
     truncated=false
     truncation_note=""
   else
-    diff_full="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | head -n "$diff_line_cap" || true)"
-    total_lines="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l | tr -d ' ')"
-    if [[ "${total_lines:-0}" -gt "$diff_line_cap" ]]; then
-      truncated=true
-      truncation_note="
-
-[WARNING: diff truncated to first $diff_line_cap of $total_lines lines. Your review will be INCOMPLETE — the tail of the patch is not shown. Note this limitation in your findings.]"
-    else
-      truncated=false
-      truncation_note=""
-    fi
+    budgeted_diff "$diff_line_cap"
+    diff_full="$BD_DIFF"
+    total_lines="$BD_TOTAL"
+    truncation_note="$BD_NOTE"
+    if [[ -n "$BD_NOTE" ]]; then truncated=true; else truncated=false; fi
   fi
   local context_label context_tag_open context_tag_close context_intro
   if [[ "$using_snapshot" == true ]]; then
@@ -3036,9 +3095,10 @@ run_kimi() {
   # (confirmed: `echo "..." | kimi --print --quiet` works).
   local diff_summary diff_full diff_line_cap truncation_note truncated
   diff_summary="$(git diff --stat "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | head -50 || true)"
-  # Line-based cap (not byte-based). head -c can split mid-codepoint and
-  # produce invalid UTF-8; head -n respects line boundaries. 8000 lines keeps
-  # us well under k2.5's 256K-token context even for verbose diffs.
+  # Line-based cap (not byte-based): a byte cut can split mid-codepoint and
+  # produce invalid UTF-8. 8000 lines keeps us well under k2.5's 256K-token
+  # context even for verbose diffs. Over the cap, budgeted_diff packs whole
+  # files by priority instead of keeping the first 8000 lines.
   diff_line_cap=8000
   local snapshot_path="" using_snapshot=false
   if snapshot_path="$(snapshot_for kimi)"; then
@@ -3053,17 +3113,11 @@ run_kimi() {
     truncated=false
     truncation_note=""
   else
-    diff_full="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | head -n "$diff_line_cap" || true)"
-    total_lines="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l | tr -d ' ')"
-    if [[ "${total_lines:-0}" -gt "$diff_line_cap" ]]; then
-      truncated=true
-      truncation_note="
-
-[WARNING: diff truncated to first $diff_line_cap of $total_lines lines. Your review will be INCOMPLETE — the tail of the patch is not shown. Note this limitation in your findings.]"
-    else
-      truncated=false
-      truncation_note=""
-    fi
+    budgeted_diff "$diff_line_cap"
+    diff_full="$BD_DIFF"
+    total_lines="$BD_TOTAL"
+    truncation_note="$BD_NOTE"
+    if [[ -n "$BD_NOTE" ]]; then truncated=true; else truncated=false; fi
   fi
   # Wrap the context block in an XML-ish tag rather than a markdown fence.
   # Diffs (and snapshots built from them) can legitimately contain
@@ -3475,8 +3529,13 @@ cleanup_run() {
   cleanup_pids
   remove_agy_shell_gate
   cr_agents_restore
+  [[ -n "${bd_scratch:-}" ]] && rm -rf "$bd_scratch"
 }
 trap cleanup_run EXIT INT TERM
+# Where budgeted_diff spools the branch diff. Made here, after the trap is
+# set, so every exit removes it. Empty when it cannot be made: budgeted_diff
+# then streams the diff and cuts it at the cap.
+bd_scratch="$(mktemp -d 2>/dev/null || true)"
 
 IFS=',' read -ra raw_requested <<<"$reviewers"
 # Dedup. Without this, `--reviewers codex,codex` spawns two processes writing
