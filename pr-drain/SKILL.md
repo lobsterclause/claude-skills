@@ -100,15 +100,22 @@ acquired in a one-shot tool call as advisory at best.
    and no worktree (in a dry run, print it instead). It moves the head, so a local verify
    of the old head no longer covers it; the required checks on the new head are what
    count. To carry the review stamp forward, prove the new head is only a base merge of
-   the reviewed commit: `git fetch origin <base> pull/<n>/head`, then check that
-   `git rev-parse <head>^1` is the reviewed SHA, that `<head>` has exactly two parents (`git rev-parse -q --verify <head>^3` fails),
-   that `git merge-base --is-ancestor <head>^2 origin/<base>` exits 0, and that
-   `git merge-tree --write-tree <head>^1 <head>^2` prints `git rev-parse <head>^{tree}`.
+   the reviewed commit. Run these in a worktree (`git -C <wt> ...`): the shared-checkout
+   hook blocks `git merge-tree` there. Fetch both refs into explicit names, since a bare
+   fetch can leave `origin/<base>` or `FETCH_HEAD` pointing somewhere else:
+   `git fetch origin +refs/heads/<base>:refs/remotes/origin/<base> +refs/pull/<n>/head:refs/remotes/origin/pr-<n>`.
+   With `H=origin/pr-<n>`, check that `git rev-parse $H^1` is the reviewed SHA, that
+   `$H` has exactly two parents (`git rev-parse -q --verify $H^3` fails), that
+   `git merge-base --is-ancestor $H^2 origin/<base>` exits 0, and that
+   `git merge-tree --write-tree $H^1 $H^2` prints `git rev-parse $H^{tree}`.
    The last check is what rules out extra edits: a hand-made merge with the right parents
    could carry them, but its tree would differ from the recomputed clean merge. Quote the
    SHAs and both trees in the stamp. (Tested 2026-12-03: GitHub's update-branch merge on
-   kma #4984 passes; the same parents with one extra file fail the tree check.) A head that passes adds base changes and nothing
-   else, even in files the PR touches.
+   kma #4984 passes; the same parents with one extra file fail the tree check.)
+   A head that passes adds base changes and nothing else, so the stamp still covers the
+   PR's own changes. It says nothing about how they interact with the new base: a clean
+   merge can still break behaviour. That interaction is what the required checks on the
+   new head test, so the stamp carries forward and CI decides.
    (2026-12-02 drain #4988: 6 updates, no local merge needed for any of them.)
 2. **Review currency**: read the repo's review-currency status (e.g. `cross-review/current`).
    A green status whose description says "no review record" is NOT a review. No record or
@@ -307,8 +314,9 @@ acquired in a one-shot tool call as advisory at best.
    `@not-every-mom/contracts` showed up as 14 functions-core `tsc` errors), then build what
    the hooks typecheck against: `pnpm -C <wt> --filter @kindred-mama/shared build` and
    `pnpm -C <wt> --filter @not-every-mom/ui build`. Other repos need their own equivalent.
-   That takes about two minutes. **If the hook still fails after that, the failure is
-   real.** Fix the change; don't blame the worktree.
+   That takes about two minutes. **If the hook still fails after that, diagnose it as a
+   real failure.** Read the error before deciding whether the change, a missing tool or
+   a timeout caused it; skipping the hook is still not the answer.
 5. **Push and watch CI**: launch `scripts/poll-ci.sh <repo> <pr> <sha>` as a background
    task — it watches required checks and auto-merges on all-green with
    `--match-head-commit`. **A poller's merge does NOT go through the Codex-thread merge
