@@ -93,6 +93,13 @@ acquired in a one-shot tool call as advisory at best.
    once after 5s. CONFLICTING → rebase onto the base branch in a dedicated worktree
    (a CONFLICTING PR runs ZERO checks, so an empty check list is not green). Do not
    rebase merely to be current unless base-branch protection requires it.
+   **When it does (`strict: true`), every merge puts the rest of the queue BEHIND.**
+   Update each PR only when it is next to merge, not all at once, or every merge costs
+   every queued PR another CI cycle. `gh pr update-branch <n>` merges the base on
+   GitHub's side, with no local hooks and no worktree. Then prove the delta is base-only
+   before re-stamping: `git diff --quiet <head> origin/<base> -- . ':!<pr files>'` plus
+   an empty `git diff <reviewed-sha> <head> -- <pr files>`. Quote both in the stamp.
+   (2026-12-02 drain #4988: 6 updates, no local merge needed for any of them.)
 2. **Review currency**: read the repo's review-currency status (e.g. `cross-review/current`).
    A green status whose description says "no review record" is NOT a review. No record or
    an older SHA → run the review station. Description matches current `headRefOid` → step 4.
@@ -279,9 +286,17 @@ acquired in a one-shot tool call as advisory at best.
    `scripts/remote-verify.sh <worktree> <name> <firebird|thunderbird>` runs the same
    `pnpm verify` in a Docker container on a homelab box (~8-15 min, results as
    `rv-<name>.out`). Its traps are in the script header (user mapping, `TMPDIR` on the
-   same mount, tool-complete image). Only a verify of the exact commit you push counts;
-   when the local pre-push hook fails in an unbuilt worktree, `SKIP_PREPUSH=1` is
-   justified by a green remote verify at that SHA, and nothing weaker.
+   same mount, tool-complete image). Only a verify of the exact commit you push counts.
+   **Do not reach for `SKIP_PREPUSH=1` or `--no-verify` when a hook fails in a fresh
+   worktree.** Under auto mode the permission classifier refuses both as undermining
+   oversight, even with a green remote verify (2026-12-02). It is right: the hook was
+   failing on the worktree, not on the change. Make the worktree real instead:
+   `.claude/scripts/worktree-bootstrap.sh <wt>`, then `pnpm install --frozen-lockfile`
+   (the clone comes from the main checkout's `node_modules`, which can be older than
+   develop: a missing vendored `@not-every-mom/contracts` showed up as 14 functions-core
+   `tsc` errors), then build what the hooks typecheck against
+   (`pnpm --filter @kindred-mama/shared build` and `pnpm --filter @not-every-mom/ui build`).
+   About two minutes, and the hooks then pass honestly.
 5. **Push and watch CI**: launch `scripts/poll-ci.sh <repo> <pr> <sha>` as a background
    task — it watches required checks and auto-merges on all-green with
    `--match-head-commit`. **A poller's merge does NOT go through the Codex-thread merge
