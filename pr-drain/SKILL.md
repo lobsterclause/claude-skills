@@ -98,9 +98,8 @@ acquired in a one-shot tool call as advisory at best.
    is next to merge, not all at once, or every merge costs every queued PR another CI
    cycle. `gh pr update-branch <n>` merges the base on GitHub's side, with no local hooks
    and no worktree (in a dry run, print it instead). It moves the head, so a local verify
-   of the old head no longer covers it; the required checks GitHub reports for the new
-   head (on the head SHA, or on its test merge commit where the repo requires that) are
-   what count. To carry the review stamp forward, prove the new head is only a base merge of
+   of the old head no longer covers it; the required checks on the new head are what
+   count (`poll-ci.sh` reads them on the head SHA). To carry the review stamp forward, prove the new head is only a base merge of
    the reviewed commit. Run these in a worktree (`git -C <wt> ...`): the shared-checkout
    hook blocks `git merge-tree` there. Fetch both refs into explicit names, since a bare
    fetch can leave `origin/<base>` or `FETCH_HEAD` pointing somewhere else:
@@ -120,7 +119,8 @@ acquired in a one-shot tool call as advisory at best.
    A head that passes adds base changes and nothing else, so the stamp still covers the
    PR's own changes. It says nothing about how they interact with the new base: a clean
    merge can still break behaviour. That interaction is what the required checks on the
-   new head test, so the stamp carries forward and CI decides.
+   new head test, so the stamp carries forward and CI decides. The proof holds for the
+   base it was made against: if the PR is retargeted afterwards, it is void, so redo it.
    (2026-12-02 drain #4988: 6 updates, no local merge needed for any of them.)
 2. **Review currency**: read the repo's review-currency status (e.g. `cross-review/current`).
    A green status whose description says "no review record" is NOT a review. No record or
