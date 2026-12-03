@@ -98,15 +98,20 @@ acquired in a one-shot tool call as advisory at best.
    is next to merge, not all at once, or every merge costs every queued PR another CI
    cycle. `gh pr update-branch <n>` merges the base on GitHub's side, with no local hooks
    and no worktree (in a dry run, print it instead). It moves the head, so a local verify
-   of the old head no longer covers it; the required checks on the new head are what
-   count. To carry the review stamp forward, prove the new head is only a base merge of
+   of the old head no longer covers it; the required checks GitHub reports for the new
+   head (on the head SHA, or on its test merge commit where the repo requires that) are
+   what count. To carry the review stamp forward, prove the new head is only a base merge of
    the reviewed commit. Run these in a worktree (`git -C <wt> ...`): the shared-checkout
    hook blocks `git merge-tree` there. Fetch both refs into explicit names, since a bare
    fetch can leave `origin/<base>` or `FETCH_HEAD` pointing somewhere else:
    `git fetch origin +refs/heads/<base>:refs/remotes/origin/<base> +refs/pull/<n>/head:refs/remotes/origin/pr-<n>`.
-   With `H=origin/pr-<n>`, check that `git rev-parse $H^1` is the reviewed SHA, that
+   Resolve full names, so a local tag or branch of the same name cannot stand in:
+   `H=$(git rev-parse refs/remotes/origin/pr-<n>)`, `B=$(git rev-parse refs/remotes/origin/<base>)`.
+   Check that `git rev-parse $H^1` is the reviewed SHA, that
    `$H` has exactly two parents (`git rev-parse -q --verify $H^3` fails), that
-   `git merge-base --is-ancestor $H^2 origin/<base>` exits 0, and that
+   `git merge-base --is-ancestor $H^2 $B` exits 0, that the base SHA the review was
+   diffed against is an ancestor of `$H^2` (a retargeted or rewritten base would put
+   unreviewed commits into the PR's diff), and that
    `git merge-tree --write-tree $H^1 $H^2` prints `git rev-parse $H^{tree}`.
    The last check is what rules out extra edits: a hand-made merge with the right parents
    could carry them, but its tree would differ from the recomputed clean merge. Quote the
