@@ -93,6 +93,35 @@ acquired in a one-shot tool call as advisory at best.
    once after 5s. CONFLICTING → rebase onto the base branch in a dedicated worktree
    (a CONFLICTING PR runs ZERO checks, so an empty check list is not green). Do not
    rebase merely to be current unless base-branch protection requires it.
+   **When it does (`strict: true`), each merge puts every other PR on the same base
+   BEHIND, unless its head already contains the new base tip.** Update a PR only when it
+   is next to merge, not all at once, or every merge costs every queued PR another CI
+   cycle. `gh pr update-branch <n>` merges the base on GitHub's side, with no local hooks
+   and no worktree (in a dry run, print it instead). It moves the head, so a local verify
+   of the old head no longer covers it; the required checks on the new head are what
+   count (`poll-ci.sh` reads them on the head SHA). To carry the review stamp forward, prove the new head is only a base merge of
+   the reviewed commit. Run these in a worktree (`git -C <wt> ...`): the shared-checkout
+   hook blocks `git merge-tree` there. Fetch both refs into explicit names, since a bare
+   fetch can leave `origin/<base>` or `FETCH_HEAD` pointing somewhere else:
+   `git fetch origin +refs/heads/<base>:refs/remotes/origin/<base> +refs/pull/<n>/head:refs/remotes/origin/pr-<n>`.
+   Resolve full names, so a local tag or branch of the same name cannot stand in:
+   `H=$(git rev-parse refs/remotes/origin/pr-<n>)`, `B=$(git rev-parse refs/remotes/origin/<base>)`.
+   Check that `git rev-parse $H^1` is the reviewed SHA, that
+   `$H` has exactly two parents (`git rev-parse -q --verify $H^3` fails), that
+   `git merge-base --is-ancestor $H^2 $B` exits 0, that the base SHA the review was
+   diffed against is an ancestor of `$H^2` (a retargeted or rewritten base would put
+   unreviewed commits into the PR's diff), and that
+   `git merge-tree --write-tree $H^1 $H^2` prints `git rev-parse $H^{tree}`.
+   The last check is what rules out extra edits: a hand-made merge with the right parents
+   could carry them, but its tree would differ from the recomputed clean merge. Quote the
+   SHAs and both trees in the stamp. (Tested 2026-12-03: GitHub's update-branch merge on
+   kma #4984 passes; the same parents with one extra file fail the tree check.)
+   A head that passes adds base changes and nothing else, so the stamp still covers the
+   PR's own changes. It says nothing about how they interact with the new base: a clean
+   merge can still break behaviour. That interaction is what the required checks on the
+   new head test, so the stamp carries forward and CI decides. The proof holds for the
+   base it was made against: if the PR is retargeted afterwards, it is void, so redo it.
+   (2026-12-02 drain #4988: 6 updates, no local merge needed for any of them.)
 2. **Review currency**: read the repo's review-currency status (e.g. `cross-review/current`).
    A green status whose description says "no review record" is NOT a review. No record or
    an older SHA → run the review station. Description matches current `headRefOid` → step 4.
@@ -279,9 +308,20 @@ acquired in a one-shot tool call as advisory at best.
    `scripts/remote-verify.sh <worktree> <name> <firebird|thunderbird>` runs the same
    `pnpm verify` in a Docker container on a homelab box (~8-15 min, results as
    `rv-<name>.out`). Its traps are in the script header (user mapping, `TMPDIR` on the
-   same mount, tool-complete image). Only a verify of the exact commit you push counts;
-   when the local pre-push hook fails in an unbuilt worktree, `SKIP_PREPUSH=1` is
-   justified by a green remote verify at that SHA, and nothing weaker.
+   same mount, tool-complete image). Only a verify of the exact commit you push counts.
+   **Do not reach for `SKIP_PREPUSH=1` or `--no-verify` when a hook fails in a fresh
+   worktree.** Under auto mode the permission classifier refuses both as undermining
+   oversight, even with a green remote verify (2026-12-02). Make the worktree real first,
+   running every command against the worktree, not the main checkout. In kindred-mama-ai:
+   `.claude/scripts/worktree-bootstrap.sh <wt>`, then
+   `pnpm -C <wt> install --frozen-lockfile` (the bootstrap clones the main checkout's
+   `node_modules`, which can be older than develop: a missing vendored
+   `@not-every-mom/contracts` showed up as 14 functions-core `tsc` errors), then build what
+   the hooks typecheck against: `pnpm -C <wt> --filter @kindred-mama/shared build` and
+   `pnpm -C <wt> --filter @not-every-mom/ui build`. Other repos need their own equivalent.
+   That takes about two minutes. **If the hook still fails after that, diagnose it as a
+   real failure.** Read the error before deciding whether the change, a missing tool or
+   a timeout caused it; skipping the hook is still not the answer.
 5. **Push and watch CI**: launch `scripts/poll-ci.sh <repo> <pr> <sha>` as a background
    task — it watches required checks and auto-merges on all-green with
    `--match-head-commit`. **A poller's merge does NOT go through the Codex-thread merge
