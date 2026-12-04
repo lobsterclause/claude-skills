@@ -30,9 +30,19 @@ export CROSS_REVIEW_TOOL_MODE=off
 unset OPENROUTER_API_KEY CROSS_REVIEW_GEMINI_PRO_ROUTE; export XDG_CONFIG_HOME="$T/xdg"
 
 # Fixture profile: the live gemini-pro entry with the router values this test
-# pins (small_diff_lines=5 so a 3-line and a 30-line diff straddle it).
+# pins (small_diff_lines=5 so a 3-line and a 30-line diff straddle it). The
+# mechanism below is tested with two model families, so the fixture keeps the
+# argon routes the live profile dropped on 2026-12-04 (agy stopped listing
+# Argon); the live table is pinned separately in the last section.
 FIX="$T/profiles.json"
-jq '.["gemini-pro"].router.small_diff_lines = 5' "$SKILL/references/reviewer_profiles.json" >"$FIX"
+jq '.["gemini-pro"] |= (
+      .router.small_diff_lines = 5
+      | .router.pass1 = "argon:high"
+      | .model = "Gemini 4 Argon (High)"
+      | .routes += {"argon:high": "Gemini 4 Argon (High)",
+                    "argon:medium": "Gemini 4 Argon (Medium)",
+                    "argon:low": "Gemini 4 Argon (Low)"})' \
+  "$SKILL/references/reviewer_profiles.json" >"$FIX"
 export CROSS_REVIEW_PROFILES_FILE="$FIX"
 
 mk_repo() {  # mk_repo <dir> <added-lines>
@@ -217,7 +227,9 @@ assert_eq "any one routed model listed (slug shape) -> true" \
 echo "── live profile shape (the table, pinned) ──"
 P="$SKILL/references/reviewer_profiles.json"
 assert_eq "router.small_diff_lines" "$(jq '.["gemini-pro"].router.small_diff_lines' "$P")" "80"
-assert_eq "router.pass1"       "$(jq -r '.["gemini-pro"].router.pass1' "$P")"       "argon:high"
+assert_eq "router.pass1"       "$(jq -r '.["gemini-pro"].router.pass1' "$P")"       "hydrogen:xhigh"
+assert_eq "no argon route left (agy stopped listing it 2026-12-04)" \
+  "$(jq -r '.["gemini-pro"] | [.model, (.routes|keys[]), .router.pass1] | map(test("(?i)argon")) | any' "$P")" "false"
 assert_eq "router.pass1_small" "$(jq -r '.["gemini-pro"].router.pass1_small' "$P")" "hydrogen:xhigh"
 assert_eq "router.pass2"       "$(jq -r '.["gemini-pro"].router.pass2' "$P")"       "hydrogen:high"
 assert_eq "router.pass3_plus"  "$(jq -r '.["gemini-pro"].router.pass3_plus' "$P")"  "hydrogen:medium"

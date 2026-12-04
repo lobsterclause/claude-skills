@@ -48,7 +48,7 @@ assert_contains() {
 mkdir -p "$T/bin"
 printf '#!/bin/sh\ncat >/dev/null 2>&1 || true\nprintf "shim review: no findings\\n"\n' >"$T/bin/kimi"
 printf '#!/bin/sh\nprintf "shim\\n"\n' >"$T/bin/codex"
-printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Argon (High)\\n"; fi\n' >"$T/bin/agy"
+printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Hydrogen (XHigh)\\n"; fi\n' >"$T/bin/agy"
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH"
 export OPENROUTER_API_KEY="sk-or-test-shim"   # lights the OR pool; never called
@@ -1002,7 +1002,7 @@ echo "── agy no-verdict gate: guarded by the rc/bytes if-elif chain ──"
 # verified live before pinning (see feedback_convergent_not_correct).]
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Argon (High)\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Hydrogen (XHigh)\n"; exit 0; fi
 printf "Error: something went wrong during startup\n"
 exit 1
 SHIM
@@ -1014,7 +1014,7 @@ assert_eq "agy rc=1 not reclassified as no_verdict_output" \
   "$(jq -r '.failure_kind' "$T/o9/gemini-pro.meta.json")" "null"
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Argon (High)\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Hydrogen (XHigh)\n"; exit 0; fi
 printf "I will now examine the changes on the current branch and report back with an assessment.\n"
 exit 0
 SHIM
@@ -1030,7 +1030,7 @@ echo "── agy headless soft-deny classifies apart from empty_output ──"
 # (prompt-shape bug, seat fine) vs unauthed (re-login).]
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Argon (High)\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Hydrogen (XHigh)\n"; exit 0; fi
 while [ $# -gt 0 ]; do
   if [ "$1" = "--log-file" ]; then printf 'tool_confirmation_manager.go:183] Print mode: soft-denying tool confirmation\n' >"$2"; fi
   shift
@@ -1062,7 +1062,7 @@ echo "── agy internal print-timeout classifies apart from empty_output/faile
 # it must say so, and the remedy is a bigger budget.]
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Argon (High)\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Hydrogen (XHigh)\n"; exit 0; fi
 printf 'Error: timeout waiting for response\n' >&2
 exit 1
 SHIM
@@ -1085,7 +1085,7 @@ assert_eq "print-timeout maps to status timed_out in the runlog" \
 # A non-timeout nonzero exit must NOT be swallowed by the print_timeout branch.
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Argon (High)\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Hydrogen (XHigh)\n"; exit 0; fi
 printf 'Error: something else entirely\n' >&2
 exit 1
 SHIM
@@ -1106,7 +1106,7 @@ assert_eq "attempt-stamped meta.json is preserved for forensics" \
 # the new branch must not swallow the genuine expired-auth case.
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Argon (High)\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Hydrogen (XHigh)\n"; exit 0; fi
 exit 0
 SHIM
 chmod +x "$T/bin/agy"
@@ -1114,7 +1114,7 @@ bash "$S/run_reviewers.sh" --base main --out "$T/o12" --reviewers gemini-pro --t
 assert_eq "silent agy still classifies as empty_output (auth path intact)" \
   "$(jq -r '.failure_kind' "$T/o12/gemini-pro.meta.json")" "empty_output"
 
-printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Argon (High)\\n"; fi\n' >"$T/bin/agy"
+printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Hydrogen (XHigh)\\n"; fi\n' >"$T/bin/agy"
 chmod +x "$T/bin/agy"
 
 echo "── analyze_runlog.sh contaminated-window NOTE (raw vs clean timeout rate) ──"
@@ -1551,7 +1551,7 @@ echo "── agy shell gate is concurrency-safe (shared repo state) ──"
 # is a lock + holder refcount; these tests pin the two outcomes that matter.]
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "gemini-3.5-flash-high\ngemini-4-argon-high\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "gemini-3.5-flash-high\ngemini-4-hydrogen-xhigh\n"; exit 0; fi
 sleep 2
 printf 'shim review: no findings\n'
 exit 0
@@ -1612,7 +1612,7 @@ assert_eq "a run does not tear down a gate another live run is using" \
 kill "$gate_live_pid" 2>/dev/null || true
 rm -rf "$REPO/.agents"
 
-printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Argon (High)\\n"; fi\nprintf "shim review: no findings\\n"\n' >"$T/bin/agy"
+printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Hydrogen (XHigh)\\n"; fi\nprintf "shim review: no findings\\n"\n' >"$T/bin/agy"
 chmod +x "$T/bin/agy"
 
 echo "── agy gate message survives an apostrophe (shell quoting) ──"
@@ -1634,7 +1634,7 @@ fi
 
 echo "── agy model detection survives the models-listing rename ──"
 # [pin: 2026-08-03 — agy 1.1.10 changed `agy models` from display names
-# ("Gemini 4 Argon (High)") to slugs ("gemini-4-argon-high"). The detection
+# ("Gemini 4 Hydrogen (XHigh)") to slugs ("gemini-4-hydrogen-xhigh"). The detection
 # grep matched only the old shape, so gemini-pro silently false-negatived out
 # of every roster while the lap itself was perfectly healthy. Both shapes must
 # match, in detect_reviewers.sh AND select_roster.sh.]
@@ -1644,7 +1644,7 @@ echo "── agy model detection survives the models-listing rename ──"
 det_home="$T/dethome"
 det_cache="$det_home/.cross-review/cache/agy_models.txt"
 mkdir -p "$(dirname "$det_cache")"
-for shape in "Gemini 4 Argon (High)" "gemini-4-argon-high"; do
+for shape in "Gemini 4 Hydrogen (XHigh)" "gemini-4-hydrogen-xhigh"; do
   printf 'gemini-3.5-flash-high\n%s\n' "$shape" >"$det_cache"
   assert_eq "detect_reviewers sees gemini-pro in '$shape' listing" \
     "$(HOME="$det_home" PATH="$T/bin:$PATH" bash "$SKILL_DIR/scripts/detect_reviewers.sh" 2>/dev/null | jq -r '."gemini-pro"')" "true"
@@ -1668,7 +1668,7 @@ echo "── agy silent model fallback is surfaced, not swallowed ──"
 # diversity. The resolved model must be read back from agy's own log.]
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "gemini-3.5-flash-high\ngemini-4-argon-high\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "gemini-3.5-flash-high\ngemini-4-hydrogen-xhigh\n"; exit 0; fi
 while [ $# -gt 0 ]; do
   if [ "$1" = "--log-file" ]; then printf 'model_resolver.go:73] Resolving model Gemini 3.5 Flash (High)\n' >"$2"; fi
   shift
@@ -1685,21 +1685,21 @@ assert_contains "a silent Flash fallback on the Pro lap warns loudly" \
 # Matching model => no warning, and the field still round-trips.
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "gemini-3.5-flash-high\ngemini-4-argon-high\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "gemini-3.5-flash-high\ngemini-4-hydrogen-xhigh\n"; exit 0; fi
 while [ $# -gt 0 ]; do
-  if [ "$1" = "--log-file" ]; then printf 'model_resolver.go:73] Resolving model Gemini 4 Argon (High)\n' >"$2"; fi
+  if [ "$1" = "--log-file" ]; then printf 'model_resolver.go:73] Resolving model Gemini 4 Hydrogen (XHigh)\n' >"$2"; fi
   shift
 done
 printf 'shim review: no findings\n'
 exit 0
 SHIM
 chmod +x "$T/bin/agy"
-bash "$S/run_reviewers.sh" --base main --out "$T/o16" --reviewers gemini-pro --gemini-pro-route argon:high --timeout 60 >/dev/null 2>"$T/o16.err" || true
+bash "$S/run_reviewers.sh" --base main --out "$T/o16" --reviewers gemini-pro --gemini-pro-route hydrogen:xhigh --timeout 60 >/dev/null 2>"$T/o16.err" || true
 assert_eq "no fallback warning when agy resolves the requested model" \
   "$(grep -c 'but agy resolved' "$T/o16.err" || true)" "0"
 assert_eq "matching resolution is still recorded in meta" \
-  "$(jq -r '.model_resolved' "$T/o16/gemini-pro.meta.json")" "Gemini 4 Argon (High)"
-printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Argon (High)\\n"; fi\n' >"$T/bin/agy"
+  "$(jq -r '.model_resolved' "$T/o16/gemini-pro.meta.json")" "Gemini 4 Hydrogen (XHigh)"
+printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Hydrogen (XHigh)\\n"; fi\n' >"$T/bin/agy"
 chmod +x "$T/bin/agy"
 
 echo "── agy shell gate (headless permission deadlock) ──"
