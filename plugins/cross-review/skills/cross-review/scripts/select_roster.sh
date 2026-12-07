@@ -184,7 +184,8 @@ if command -v agy >/dev/null 2>&1; then
   models_cache="${CROSS_REVIEW_AGY_MODELS_CACHE:-$HOME/.cross-review/cache/agy_models.txt}"
   cache_dir="$(dirname "$models_cache")"
   mkdir -p "$cache_dir"
-  if [[ ! -s "$models_cache" || -n "$(find "$models_cache" -mmin +360 2>/dev/null)" ]]; then
+  if [[ ! -s "$models_cache" || -n "$(find "$models_cache" -mmin +360 2>/dev/null)" ]] \
+     && [[ -z "$(find "$models_cache.probe_failed" -mmin -10 2>/dev/null)" ]]; then
     # PID-suffixed temp: concurrent selector runs (splitstream rounds) would
     # interleave writes into a shared .tmp before the atomic mv (kimi finding,
     # PR #18 pass 1).

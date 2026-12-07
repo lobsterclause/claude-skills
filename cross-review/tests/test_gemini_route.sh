@@ -214,6 +214,11 @@ printf '#!/bin/sh\nprintf "shim review: no findings\\n"\n' >"$T/bin/codex"; chmo
 printf 'gemini-9-other\tSome Other Model\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"   # fresh mtime: the guard, not staleness, must keep it silent
 ( cd "$T/big" && AGY_ARGV="$T/argv-x" CROSS_REVIEW_STATE_DIR="$T/state-nog" bash "$S/run_reviewers.sh" --base master --out "$T/out-nog" --reviewers codex >"$T/log-nog" 2>&1 )
 grep -q "not in .agy models" "$T/log-nog" && bad "warned although gemini-pro is not in the roster" || ok "no availability warning when gemini-pro is not requested"
+# A codex-only round renders no gemini diff count, so a configured external
+# diff driver never runs for it (#257 pass 2).
+printf '#!/bin/sh\ntouch "%s"\n' "$T/extdiff-ran" >"$T/bin/extdiff"; chmod +x "$T/bin/extdiff"; rm -f "$T/extdiff-ran"
+( cd "$T/big" && GIT_EXTERNAL_DIFF="$T/bin/extdiff" AGY_ARGV="$T/argv-x2" CROSS_REVIEW_STATE_DIR="$T/state-nog2" bash "$S/run_reviewers.sh" --base master --out "$T/out-nog2" --reviewers codex >"$T/log-nog2" 2>&1 )
+[[ ! -e "$T/extdiff-ran" ]] && ok "a codex-only round never calls an external diff driver" || bad "external diff driver ran on a codex-only round"
 # roster gate admits only models the router can pick
 . "$S/lib_agy_routes.sh"
 printf 'gemini-4-argon-low\tGemini 4 Argon (Low)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
@@ -265,6 +270,11 @@ AGY_MODELS_EMPTY=1 CROSS_REVIEW_ALLOW_MISSING_BASELINE=1 CROSS_REVIEW_AGY_MODELS
 rm -f "$EC.probe_failed"; printf 'x\tSome Other Model\n' >"$EC"; touch -t 202001010000 "$EC"
 AGY_MODELS_EMPTY=1 CROSS_REVIEW_ALLOW_MISSING_BASELINE=1 CROSS_REVIEW_AGY_MODELS_CACHE="$EC" bash "$S/select_roster.sh" >/dev/null 2>"$T/sel-stale.err"
 grep -q "assuming gemini-pro exists" "$T/sel-stale.err" && ok "select_roster: an expired list after an empty probe is treated as unknown" || bad "expired list trusted: $(cat "$T/sel-stale.err")"
+# detect_reviewers.sh follows the same policy, so swarm mode agrees (#257).
+rm -f "$EC.probe_failed"; printf 'x\tSome Other Model\n' >"$EC"; touch -t 202001010000 "$EC"
+assert_eq "detect_reviewers: an expired list after a failed probe is unknown (gemini-pro available)" \
+  "$(AGY_MODELS_FAIL=1 CROSS_REVIEW_AGY_MODELS_CACHE="$EC" bash "$S/detect_reviewers.sh" 2>/dev/null | jq '."gemini-pro"')" "true"
+[[ -f "$EC.probe_failed" ]] && ok "detect_reviewers: a failed probe leaves the cooldown marker" || bad "detect left no marker"
 
 echo "── availability follows the routed models ──"
 # Only a Flash model listed -> no Argon/Hydrogen -> gemini-pro unavailable.

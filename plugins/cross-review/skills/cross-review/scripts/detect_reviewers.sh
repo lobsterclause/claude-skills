@@ -78,7 +78,11 @@ has codex && codex=true
 # wrapper pins the exact model string either way).
 if has agy; then
   models_cache="${CROSS_REVIEW_AGY_MODELS_CACHE:-$HOME/.cross-review/cache/agy_models.txt}"
-  if [[ ! -s "$models_cache" || -n "$(find "$models_cache" -mmin +360 2>/dev/null)" ]]; then
+  # Same policy as select_roster.sh and run_reviewers.sh (#257): a probe that
+  # failed (or printed nothing) in the last 10 minutes is not repeated, and a
+  # list past its 6h TTL that could not be replaced is unknown, not trusted.
+  if [[ ! -s "$models_cache" || -n "$(find "$models_cache" -mmin +360 2>/dev/null)" ]] \
+     && [[ -z "$(find "$models_cache.probe_failed" -mmin -10 2>/dev/null)" ]]; then
     TIMEOUT_BIN=""
     command -v timeout  >/dev/null 2>&1 && TIMEOUT_BIN="timeout"
     if [[ -z "$TIMEOUT_BIN" ]] && command -v gtimeout >/dev/null 2>&1; then TIMEOUT_BIN="gtimeout"; fi
@@ -90,14 +94,14 @@ if has agy; then
     if [[ -n "$TIMEOUT_BIN" ]]; then
       mkdir -p "$(dirname "$models_cache")"
       models_tmp="$models_cache.tmp.$$"
-      if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null; then
-        mv "$models_tmp" "$models_cache"
+      if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null && [[ -s "$models_tmp" ]]; then
+        mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed"
       else
-        rm -f "$models_tmp"
+        rm -f "$models_tmp"; : >"$models_cache.probe_failed"
       fi
     fi
   fi
-  if [[ -s "$models_cache" ]]; then
+  if [[ -s "$models_cache" && -z "$(find "$models_cache" -mmin +360 2>/dev/null)" ]]; then
     # agy 1.1.10 changed `agy models` output from display names
     # ("Gemini 3.1 Pro (High)") to slugs ("gemini-3.1-pro-high"), which
     # false-negatived gemini-pro out of every roster. Match either shape.

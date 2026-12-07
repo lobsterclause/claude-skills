@@ -996,14 +996,15 @@ case "$gemini_pro_pass" in ''|*[!0-9]*) gemini_pro_pass=1 ;; esac
 # (gemini-pro, #196 pass 3.)
 # ps_args: on a --paths round, size the diff the seat is sent, not the
 # whole branch.
-if _gp_d="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null)"; then
-  gemini_pro_diff_lines="$(printf '%s' "$_gp_d" | wc -l | tr -d ' ')"
-  [[ -n "$_gp_d" ]] && gemini_pro_diff_lines=$(( gemini_pro_diff_lines + 1 ))
-else
-  gemini_pro_diff_lines=""
+# Only when gemini-pro is in the round (a codex-only pass needs no count), and
+# streamed with --no-ext-diff so a configured external diff driver never
+# runs or holds the round (#257 pass 2).
+if [[ ",${reviewers//[[:space:]]/}," == *,gemini-pro,* ]]; then
+  gemini_pro_diff_lines="$(git diff --no-ext-diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l; exit "${PIPESTATUS[0]}")" \
+    || gemini_pro_diff_lines=""
+  gemini_pro_diff_lines="${gemini_pro_diff_lines//[[:space:]]/}"
+  case "$gemini_pro_diff_lines" in ''|*[!0-9]*) gemini_pro_diff_lines="" ;; esac
 fi
-unset _gp_d
-case "$gemini_pro_diff_lines" in ''|*[!0-9]*) gemini_pro_diff_lines="" ;; esac
 if [[ -n "$gemini_pro_route" ]]; then
   gemini_pro_route="$(printf '%s' "$gemini_pro_route" | tr '[:upper:]' '[:lower:]')"
   if [[ -n "$(profile_map_get gemini-pro routes "$gemini_pro_route")" ]]; then
