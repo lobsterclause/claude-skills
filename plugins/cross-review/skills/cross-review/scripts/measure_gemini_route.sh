@@ -123,15 +123,17 @@ jq -rs --arg since "$since" --argjson big "$BIG_LINES" '
   # so lowering small_diff_lines does not drop old pass1_small runs. null when
   # the run was not a pass 1 or its size is unknown.
   def p1lines:
-    if (.g.pass_context != null and .g.diff_lines != null)
-    then (if .g.pass_context == 1 then (.g.diff_lines | tonumber? // null) else null end)
+    # .d is diff_size.lines of the whole round, which pinned routes also record.
+    (.g.diff_lines // .d) as $l
+    | if (.g.pass_context != null and $l != null)
+    then (if .g.pass_context == 1 then ($l | tonumber? // null) else null end)
     else ((.g.route_reason // "") | (capture("^pass1(_small)?\\(lines=(?<n>[0-9]+)") | .n | tonumber)? // null)
     end;
   def med($xs): ($xs | sort) as $s
     | if ($s | length) == 0 then null else $s[(($s | length) / 2 | floor)] end;
 
   map(select(.reviewers["gemini-pro"] != null and .ts != null and .ts >= $since)
-      | {ts, verdict, g: .reviewers["gemini-pro"]})                      as $all
+      | {ts, verdict, g: .reviewers["gemini-pro"], d: (.diff_size.lines // null)})                      as $all
   | ($all | map(select(.g.route != null)))                               as $routed
   | ($all | length - ($routed | length))                                 as $unrouted
   | ($routed | map(.g.route) | unique)                                   as $routes
@@ -161,12 +163,14 @@ jq -rs --arg since "$since" --argjson big "$BIG_LINES" '
     "  -----------------+------+----------+--------------+-------",
     ($routed
       | map(select(.g.status == "ok"
-                   and ((.g.model_resolved == null or .g.model == null) or .g.model_resolved == .g.model)
+                   and .g.model_resolved != null and .g.model_resolved == .g.model
                    and ((p1lines // -1) >= $big)))
       | group_by(.g.route) | .[]
       | . as $ok | ($ok | length) as $k
       | ($ok | map(select(.g.findings_total != null))) as $scored | ($scored | length) as $ks
       | "  \($ok[0].g.route | . + "                 " | .[0:16]) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \(med($ok | map(.g.duration_s // 0)) | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))\(if $ks < 20 then "*" else "" end)" end | pad(12)) | \("\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" | pad(6))"),
+    (($routed | map(select(.g.status == "ok" and .g.model_resolved == null and ((p1lines // -1) >= $big))) | length) as $unv
+     | if $unv > 0 then "  left out: \($unv) run(s) in the band whose served model was not recorded" else empty end),
     "  Same pass and diff-size band, so these rows compare models, not workloads.",
     "",
     "  by rule that fired (route_reason, pass number stripped):",

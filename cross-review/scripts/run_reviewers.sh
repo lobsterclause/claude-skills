@@ -1049,14 +1049,21 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
   # on a quota wall and ignores SIGTERM), so an explicit --reviewers run does
   # not dispatch an unlisted trial model unchecked (#255 pass 2). No timeout
   # binary, or a failed probe: unknown, proceed as before.
-  if [[ ! -s "$_gp_cache" || -n "$(find "$_gp_cache" -mmin +360 2>/dev/null)" ]] && command -v agy >/dev/null 2>&1; then
+  # A probe that failed in the last 10 minutes (here or in select_roster.sh,
+  # which leaves the same marker) is not repeated: on a quota hang each try
+  # costs up to 20s before any reviewer starts (#255 pass 3).
+  if [[ ! -s "$_gp_cache" || -n "$(find "$_gp_cache" -mmin +360 2>/dev/null)" ]] && command -v agy >/dev/null 2>&1 \
+     && [[ -z "$(find "$_gp_cache.probe_failed" -mmin -10 2>/dev/null)" ]]; then
     _gp_tb=""
     for _gp_t in timeout gtimeout /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
       command -v "$_gp_t" >/dev/null 2>&1 && { _gp_tb="$_gp_t"; break; }
     done
     if [[ -n "$_gp_tb" ]] && mkdir -p "$(dirname "$_gp_cache")" 2>/dev/null; then
-      "$_gp_tb" -k 5 15 agy models >"$_gp_cache.tmp.$$" 2>/dev/null && [[ -s "$_gp_cache.tmp.$$" ]] \
-        && mv "$_gp_cache.tmp.$$" "$_gp_cache" || rm -f "$_gp_cache.tmp.$$"
+      if "$_gp_tb" -k 5 15 agy models >"$_gp_cache.tmp.$$" 2>/dev/null && [[ -s "$_gp_cache.tmp.$$" ]]; then
+        mv "$_gp_cache.tmp.$$" "$_gp_cache"; rm -f "$_gp_cache.probe_failed"
+      else
+        rm -f "$_gp_cache.tmp.$$"; : >"$_gp_cache.probe_failed"
+      fi
     fi
   fi
   [[ -n "$(find "$_gp_cache" -mmin +360 2>/dev/null)" ]] && _gp_cache=""

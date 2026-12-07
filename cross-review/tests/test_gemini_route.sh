@@ -182,6 +182,13 @@ rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE"
 AGY_MODELS_OUT='x\tGemini 4 Hydrogen (XHigh)\n' run "$T/big" availcold
 assert_eq "cold cache: probe runs, unlisted pass-1 pick falls to a listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
 [[ -s "$CROSS_REVIEW_AGY_MODELS_CACHE" ]] && ok "  the probe wrote the cache" || bad "  no cache written"
+# a failed probe is not repeated for 10 minutes (#255 pass 3)
+rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE" "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed"
+AGY_MODELS_FAIL=1 run "$T/big" availcool1
+[[ -f "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed" ]] && ok "a failed probe leaves a marker" || bad "no probe_failed marker"
+AGY_MODELS_OUT='x\tGemini 4 Hydrogen (XHigh)\n' run "$T/big" availcool2
+assert_eq "within the cooldown the probe is not rerun (unknown -> pick kept)" "$MODEL" "Gemini 4 Argon (High)"
+rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed"
 # a cache past the 6h TTL is refreshed by the probe, not trusted
 printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 touch -t 202001010000 "$CROSS_REVIEW_AGY_MODELS_CACHE"

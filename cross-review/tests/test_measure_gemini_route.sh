@@ -64,7 +64,8 @@ grep -Eq 'hydrogen:xhigh +\| +21 \| +21  .*\| +8 \(1\)\* \|' <<<"$(bash "$M" --r
 # Like for like: only ok pass-1 laps on diffs at or over the router's
 # small_diff_lines (80 in the live profile) land in the band table.
 LL="$TMP/band.jsonl"; : >"$LL"
-lrow() { printf '{"ts":"2026-11-20T00:00:00Z","verdict":"%s","reviewers":{"gemini-pro":{"route":"%s","route_reason":"%s","status":"%s","duration_s":%s,"findings_total":%s}}}\n' "$@" >>"$LL"; }
+# lrow rows carry matching model telemetry (model == model_resolved).
+lrow() { printf '{"ts":"2026-11-20T00:00:00Z","verdict":"%s","reviewers":{"gemini-pro":{"route":"%s","route_reason":"%s","model":"m","model_resolved":"m","status":"%s","duration_s":%s,"findings_total":%s}}}\n' "$@" >>"$LL"; }
 lrow CLEAN neon:xhigh "pass1(lines=649)" ok 500 3
 lrow FIXES_APPLIED neon:xhigh "pass1(lines=120)" ok 300 5
 lrow CLEAN hydrogen:xhigh "pass1(lines=200)+unlisted_fallback" ok 250 2
@@ -75,11 +76,17 @@ lrow CLEAN hydrogen:xhigh "pass1_small(lines=70<60)" ok 999 9
 # agy served another model than the one asked for: not evidence about neon.
 printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"neon:xhigh","route_reason":"pass1(lines=500)","model":"Gemini 4 Neon (XHigh)","model_resolved":"Gemini 3.8 Flash","status":"ok","duration_s":20,"findings_total":0}}}\n' >>"$LL"
 # Recorded pass_context/diff_lines win over the reason text.
-printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:medium","route_reason":"override","pass_context":1,"diff_lines":400,"status":"ok","duration_s":70,"findings_total":1}}}\n' >>"$LL"
+printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:medium","route_reason":"override","model":"m","model_resolved":"m","pass_context":1,"diff_lines":400,"status":"ok","duration_s":70,"findings_total":1}}}\n' >>"$LL"
+# A pinned pass 1 records no diff_lines of its own; the round's diff_size.lines places it.
+printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","diff_size":{"lines":300},"reviewers":{"gemini-pro":{"route":"hydrogen:low","route_reason":"override","model":"m","model_resolved":"m","pass_context":1,"status":"ok","duration_s":33,"findings_total":1}}}\n' >>"$LL"
+# No model_resolved: not confirmed, counted apart.
+printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"neon:xhigh","route_reason":"pass1(lines=500)+unlisted_no_alternative","model":"Gemini 4 Neon (XHigh)","status":"ok","duration_s":20,"findings_total":0}}}\n' >>"$LL"
 BAND="$(bash "$M" --runlog "$LL" --since 2026-11-01 2>&1 | sed -n '/like for like/,/compare models/p')"
 grep -Eq 'neon:xhigh +\| +2\* \| +500 \| +4 \(2\)\* \| +50%' <<<"$BAND" && ok "band table: neon:xhigh over its two big pass-1 runs" || bad "band neon row: $BAND"
 grep -Eq 'hydrogen:xhigh +\| +1\* \| +250 \| +2 \(1\)\*' <<<"$BAND" && ok "band table keeps a fallback pass-1 run, drops small-diff and quota laps" || bad "band hydrogen row: $BAND"
 grep -q 'hydrogen:high' <<<"$BAND" && bad "a pass-2 run leaked into the band" || ok "pass-2 runs stay out of the band"
+grep -Eq 'hydrogen:low +\| +1\* \| +33 ' <<<"$BAND" && ok "a pinned pass 1 is sized from the round's diff_size" || bad "pinned run missing: $BAND"
+grep -q "left out: 1 run(s)" <<<"$BAND" && ok "an unconfirmed model is counted apart, not credited to the route" || bad "unverified run not separated: $BAND"
 grep -Eq 'hydrogen:medium +\| +1\* \| +70 ' <<<"$BAND" && ok "recorded pass_context/diff_lines place a run in the band" || bad "recorded fields not used: $BAND"
 jq '.["gemini-pro"].router.small_diff_lines = 60' "$SKILL/references/reviewer_profiles.json" >"$TMP/p60.json"
 BAND60="$(CROSS_REVIEW_PROFILES_FILE="$TMP/p60.json" bash "$M" --runlog "$LL" --since 2026-11-01 2>&1 | sed -n '/like for like/,/compare models/p')"
