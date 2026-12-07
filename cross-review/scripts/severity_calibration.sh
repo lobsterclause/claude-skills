@@ -99,7 +99,7 @@ fi
 
 command -v jq >/dev/null 2>&1 || { echo "severity_calibration: jq required" >&2; exit 1; }
 
-skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+skill_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 # Same override contract as leaderboard.sh / append_finding_event.sh:
 # CROSS_REVIEW_FINDING_EVENTS overrides the default ledger path; --events
 # overrides both (used by the fixture tests).

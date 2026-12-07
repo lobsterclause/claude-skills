@@ -114,7 +114,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 default_profiles="$(cd "$script_dir/.." && pwd)/references/reviewer_profiles.json"
 profiles="${profiles:-$default_profiles}"
 

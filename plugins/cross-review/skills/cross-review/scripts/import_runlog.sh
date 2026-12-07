@@ -65,7 +65,7 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 
-skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+skill_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 [[ -z "$into" ]] && into="$skill_dir/runlog.jsonl"
 
 log() { [[ "$quiet" -eq 0 ]] && echo "$@" >&2; return 0; }

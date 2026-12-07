@@ -54,7 +54,7 @@
 
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 DEFAULT_PROFILES="$SCRIPT_DIR/../references/reviewer_profiles.json"
 
 findings="" ; pass="" ; verdict="" ; record="" ; next=""

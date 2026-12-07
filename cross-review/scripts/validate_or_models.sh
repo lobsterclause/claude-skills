@@ -59,7 +59,7 @@ export LC_ALL=C
 
 need_val() { [[ "$2" -lt 2 ]] && { echo "missing value for $1" >&2; exit 2; }; }
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 profiles="$script_dir/../references/reviewer_profiles.json"
 cache_ttl_hours=24
 refresh=0

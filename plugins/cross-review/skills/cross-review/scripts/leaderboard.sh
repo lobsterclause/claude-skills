@@ -286,7 +286,7 @@ if [[ -n "$include_recall" ]]; then
   fi
 fi
 
-skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+skill_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 # CROSS_REVIEW_RUNLOG override exists for the fixture tests (tests/run_tests.sh)
 # — production callers never set it.
 runlog="${CROSS_REVIEW_RUNLOG:-$skill_dir/runlog.jsonl}"

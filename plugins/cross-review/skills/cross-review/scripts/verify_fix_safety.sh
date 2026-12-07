@@ -87,7 +87,7 @@ tmp_dir="$(mktemp -d)"; trap 'rm -rf "$tmp_dir"' EXIT
 _emit_lifecycle_event() {
   local event="$1" fields="$2"
   local script_dir stderr_out
-  script_dir="$(cd "$(dirname "$0")" && pwd)"
+  script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
   local rc=0
   stderr_out="$(bash "$script_dir/append_finding_event.sh" --event "$event" \
     --finding-id "$finding_id" --run-id "$emit_events_run_id" --fields "$fields" 2>&1 >/dev/null)" || rc=$?

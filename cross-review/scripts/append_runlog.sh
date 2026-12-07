@@ -156,7 +156,7 @@ fi
 # leaderboard.sh --profiles / CROSS_REVIEW_RUNLOG) — production callers never
 # pass it. Default is this skill's own reviewer_profiles.json, read through
 # the same path leaderboard.sh --profiles uses.
-skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+skill_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 profiles_file="${profiles_arg:-$skill_dir/references/reviewer_profiles.json}"
 
 # Portable SHA-1 for profile_hash (#90) — same fallback chain as
@@ -239,7 +239,7 @@ fi
 
 # CROSS_REVIEW_RUNLOG override exists for the fixture tests — production
 # callers never set it.
-runlog="${CROSS_REVIEW_RUNLOG:-$(cd "$(dirname "$0")/.." && pwd)/runlog.jsonl}"
+runlog="${CROSS_REVIEW_RUNLOG:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)/runlog.jsonl}"
 
 # Build per-reviewer payload from each meta.json the wrapper wrote. Reviewers
 # whose meta is absent are reported as "skipped" so the runlog entry is honest

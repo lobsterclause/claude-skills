@@ -48,7 +48,7 @@ findings="" ; out="" ; base="" ; repo="." ; diff_file="" ; emit_events_run_id=""
 # two-copies rot the old comment here claimed to have fixed. (glm 5.3, PR #64.)
 # Falls back to the literal only when jq or the profile is unavailable, since
 # this script must stay runnable standalone.
-_fc_profile="$(cd "$(dirname "$0")/.." && pwd)/references/reviewer_profiles.json"
+_fc_profile="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)/references/reviewer_profiles.json"
 agy_default_model=""
 if command -v jq >/dev/null 2>&1 && [[ -f "$_fc_profile" ]]; then
   agy_default_model="$(jq -r '.antigravity.model // empty' "$_fc_profile" 2>/dev/null)"
@@ -76,7 +76,7 @@ done
 [[ -f "$findings" ]] || { echo "factcheck: findings file not found: $findings" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "factcheck: jq required" >&2; exit 1; }
 
-_fc_script_dir="$(cd "$(dirname "$0")" && pwd)"
+_fc_script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=lib_flags.sh
 . "$_fc_script_dir/lib_flags.sh"
 if cr_openrouter_on; then openrouter_enabled=1; else openrouter_enabled=0; fi
@@ -93,7 +93,7 @@ tmp_dir="$(mktemp -d)"; trap 'rm -rf "$tmp_dir"' EXIT
 emit_factcheck_events() {
   [[ -n "$emit_events_run_id" ]] || return 0
   local out_file="$1" script_dir fid ev fields
-  script_dir="$(cd "$(dirname "$0")" && pwd)"
+  script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
   while IFS= read -r f; do
     fid="$(jq -r '.id' <<<"$f")"
     ev="factcheck_kept"
@@ -161,7 +161,7 @@ jq -r '
   "[\(.id)] \(.file):\(.line) — \(.claim)\n    snippet: \((.snippet // "") | gsub("\n";" / "))"
 ' "$findings" > "$find_path"
 
-prompt_file="$(cd "$(dirname "$0")/.." && pwd)/references/factcheck_prompt.txt"
+prompt_file="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)/references/factcheck_prompt.txt"
 [[ -f "$prompt_file" ]] || keep_all "factcheck_prompt.txt missing (fail-safe)"
 
 prompt="$tmp_dir/prompt.txt"

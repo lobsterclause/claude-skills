@@ -155,7 +155,7 @@ done
 
 command -v jq >/dev/null 2>&1 || { echo "validate_ledgers: jq required" >&2; exit 1; }
 
-skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+skill_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 # An explicitly supplied path that does not exist is a usage error, not a
 # clean empty ledger -- a typo in --runlog must not validate as healthy
 # (codex, PR #109 review). Absent defaults stay equivalent to empty.

@@ -42,7 +42,8 @@
 # Usage:
 #   measure_gemini_route.sh [--since <YYYY-MM-DD>] [--runlog <path>] [--if-due]
 #
-#   --since   only rows on/after this date. Default: the router's go-live date.
+#   --since   only rows on/after this date. Default: 2026-12-08, the first day
+#             with true pass numbers (#260).
 #   --runlog  defaults to ~/.claude/skills/cross-review/runlog.jsonl
 #   --if-due  silent before the review date (router.review_due in the profile,
 #             else REVIEW_DUE below); banner + report after. SKILL.md step 1.5
@@ -53,7 +54,11 @@
 set -uo pipefail
 
 ROUTER_LIVE="2026-11-14"
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Until #260 (merged 2026-12-07) every pass read as pass 1, so pass-2+ rounds
+# were routed and logged as pass 1. Rows before the fix mislabel their pass;
+# the owner chose (2026-12-07) to count only post-fix rows by default.
+PASS_KEY_FIXED="2026-12-08"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 PROFILE="${CROSS_REVIEW_PROFILES_FILE:-$SCRIPT_DIR/../references/reviewer_profiles.json}"
 
 # Written out, not computed: `date -d` and `date -v` disagree across BSD/GNU.
@@ -66,7 +71,7 @@ if [[ -z "$REVIEW_DUE" ]] && command -v jq >/dev/null 2>&1 && [[ -f "$PROFILE" ]
 fi
 REVIEW_DUE="${REVIEW_DUE:-2026-11-28}"
 
-since="$ROUTER_LIVE"
+since="$PASS_KEY_FIXED"
 if_due=0
 runlog="${CROSS_REVIEW_RUNLOG:-$HOME/.claude/skills/cross-review/runlog.jsonl}"
 

@@ -93,7 +93,7 @@
 set -uo pipefail
 allow_empty_prev=0
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=lib_project_namespace.sh
 source "$script_dir/lib_project_namespace.sh"
 
@@ -198,7 +198,7 @@ if [[ -n "$prev" ]]; then
   normalize_kept "$prev" > "$prev_kept" || { echo "diff_findings: --prev is not a findings JSON (array or {findings:[...]}): $prev" >&2; exit 1; }
 else
   # ── Ledger reconstruction ────────────────────────────────────────────
-  ledger="${CROSS_REVIEW_FINDING_EVENTS:-$(cd "$(dirname "$0")/.." && pwd)/finding_events.jsonl}"
+  ledger="${CROSS_REVIEW_FINDING_EVENTS:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)/finding_events.jsonl}"
   : > "$prev_kept"
   events_ok="$tmp_dir/events.ok.jsonl"
   : > "$events_ok"

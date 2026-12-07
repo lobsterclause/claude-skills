@@ -72,6 +72,12 @@ LADDER_LIVE="2026-09-01"
 # the default cutover now, so the 2026-12-22 review compares the two policies
 # instead of folding step-down runs into the "after" window. --since overrides.
 ESCALATION_LIVE="2026-11-22"
+# ...but until #260 (merged 2026-12-07) the pass number came from a key built on
+# the per-pass worktree name, so every pass read as pass 1 and escalation never
+# fired: 11-22..12-07 is the step-down-free "medium everywhere" baseline, and
+# real escalation starts the next day. The owner chose (2026-12-07) to count
+# only post-fix rows, so that is the default cutover. --since overrides.
+PASS_KEY_FIXED="2026-12-08"
 
 # A week of real rounds after the LIVE date. Written out rather than computed
 # because `date -d` and `date -v` disagree across BSD and GNU, and a date this
@@ -104,7 +110,7 @@ ESCALATION_LIVE="2026-11-22"
 # ones -- does `high` find more on a pass that follows a Critical/High?
 REVIEW_DUE="${CROSS_REVIEW_EFFORT_REVIEW_DUE:-2026-12-22}"
 
-since="$ESCALATION_LIVE"
+since="$PASS_KEY_FIXED"
 if_due=0
 runlog="${CROSS_REVIEW_RUNLOG:-$HOME/.claude/skills/cross-review/runlog.jsonl}"
 

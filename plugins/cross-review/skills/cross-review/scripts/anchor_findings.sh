@@ -164,7 +164,7 @@ total_n="$(jq '.findings | length' "$out")"
 echo "anchor: $resolved_n/$total_n findings anchored to the diff ($(( total_n - resolved_n )) unresolved/flagged)" >&2
 
 if [[ -n "$emit_events_run_id" ]]; then
-  script_dir="$(cd "$(dirname "$0")" && pwd)"
+  script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
   while IFS= read -r f; do
     fid="$(jq -r '.id' <<<"$f")"
     fields="$(jq -c '{file, resolved: .anchor.resolved, start_line: .anchor.start_line,

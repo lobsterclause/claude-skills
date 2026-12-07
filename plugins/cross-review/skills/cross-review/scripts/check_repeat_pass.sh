@@ -136,9 +136,17 @@ if [[ -z "$project" ]]; then
   if [[ -n "$_main" && -d "$_main" && -x "$_main" ]]; then
     # shellcheck source=lib_project_namespace.sh
     . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/lib_project_namespace.sh"
-    _origin="$(git -C "$_main" remote get-url origin 2>/dev/null || true)"
+    # Read origin through the ABSOLUTE common git dir: a relative GIT_DIR that is
+    # valid from the caller's directory would be reread from $_main by -C (#262).
+    _gcd="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+    _gda=""; [[ -n "$_gcd" ]] && _resolve "$_gcd" && _gda="$_rp"
+    if [[ -n "$_gda" ]]; then
+      _origin="$(GIT_DIR="$_gda" git remote get-url origin 2>/dev/null || true)"
+    else
+      _origin="$(git -C "$_main" remote get-url origin 2>/dev/null || true)"
+    fi
     _pre="${_origin%%:*}"
-    if [[ "$_origin" != *:* || -z "$_pre" || "$_pre" == */* || "$_origin" == [Ff][Ii][Ll][Ee]://* ]]; then
+    if [[ "$_origin" != *:* || -z "$_pre" || "$_pre" == */* || "$_origin" == [Ff][Ii][Ll][Ee]:* ]]; then
       _origin_local=1
     else
       _origin_local=0
@@ -146,11 +154,11 @@ if [[ -z "$project" ]]; then
     if [[ -n "$_origin" && "$_origin_local" == 1 ]]; then
       _resolve "$_main" && [[ -n "$_rp" ]] && project="path:$_rp"
     else
-      project="$(derive_project "$_main")"
+      if [[ -n "$_gda" ]]; then project="$(GIT_DIR="$_gda" derive_project "$_main")"; else project="$(derive_project "$_main")"; fi
       # derive_project's own path branch strips trailing newlines; redo it whole.
       [[ "$project" == path:* ]] && { project=""; _resolve "$_main" && [[ -n "$_rp" ]] && project="path:$_rp"; }
     fi
-    unset _origin _origin_local _pre
+    unset _origin _origin_local _pre _gcd _gda
   fi
   if [[ -z "$project" ]]; then
     _gcd="$(git rev-parse --git-common-dir 2>/dev/null || true)"
@@ -341,8 +349,15 @@ if [[ "$record" == 1 ]]; then
     *) _rd_field=",\"run_dir\":\"$run_dir\"" ;;
   esac
   [[ -n "$dispatched_at" ]] && _rd_field="$_rd_field,\"dispatched_at\":$dispatched_at"
+  # The same rule for project: a path key can carry a quote, backslash or
+  # control character (a newline is kept on purpose). Nothing reads the field
+  # back, so such a value is recorded as the state key instead (#262).
+  _proj_field="$project"
+  case "$_proj_field" in
+    *'"'*|*'\'*|*[[:cntrl:]]*) _proj_field="$key" ;;
+  esac
   if printf '{"project":%s,"branch":%s,"base_sha":%s,"head_sha":%s,"epoch":%s,"passes":%s%s}\n' \
-    "\"$project\"" "\"$branch\"" "\"$base_sha\"" "\"$head_sha\"" "$now_epoch" "$_rec_passes" "$_rd_field" \
+    "\"$_proj_field\"" "\"$branch\"" "\"$base_sha\"" "\"$head_sha\"" "$now_epoch" "$_rec_passes" "$_rd_field" \
     > "$_tmp" 2>/dev/null; then
     mv -f "$_tmp" "$rec" 2>/dev/null || rm -f "$_tmp" 2>/dev/null
   else

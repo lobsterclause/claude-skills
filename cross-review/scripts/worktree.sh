@@ -401,7 +401,7 @@ case "$cmd" in
     # the tests, or a relocated install, is picked up correctly either way.
     # Fails open on everything: a skill dir that isn't a git checkout at all
     # (e.g. a tarball install) must never abort a review start.
-    skill_git_dir="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)" || skill_git_dir=""
+    skill_git_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null && pwd)" || skill_git_dir=""
     wrapper_sha_json="null"
     wrapper_branch_json="null"
     wrapper_dirty_json="null"
