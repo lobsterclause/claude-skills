@@ -118,6 +118,15 @@ jq -rs --arg since "$since" --argjson big "$BIG_LINES" '
   (map(select(.__unparseable == true)) | length) as $unparseable
   | map(select(.__unparseable != true))
   |
+  # Pass-1 diff size: the recorded pass_context/diff_lines when present, else
+  # parsed from either pass-1 reason (pass1(lines=N), pass1_small(lines=N<M)),
+  # so lowering small_diff_lines does not drop old pass1_small runs. null when
+  # the run was not a pass 1 or its size is unknown.
+  def p1lines:
+    if (.g.pass_context != null and .g.diff_lines != null)
+    then (if .g.pass_context == 1 then (.g.diff_lines | tonumber? // null) else null end)
+    else ((.g.route_reason // "") | (capture("^pass1(_small)?\\(lines=(?<n>[0-9]+)") | .n | tonumber)? // null)
+    end;
   def med($xs): ($xs | sort) as $s
     | if ($s | length) == 0 then null else $s[(($s | length) / 2 | floor)] end;
 
@@ -147,13 +156,13 @@ jq -rs --arg since "$since" --argjson big "$BIG_LINES" '
       | ($laps | map(select(.g.status == "timed_out" or .g.timed_out == true)) | length) as $to
       | "  \($r | . + "                 " | .[0:16]) | \($n | pad(4)) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \($q | pad(5)) | \($n - $k - $q | pad(5)) | \("\($to * 100 / $n | floor)%" | pad(9)) | \(if $k == 0 then "-" else med($ok | map(.g.duration_s // 0)) end | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))\(if $ks < 20 then "*" else "" end)" end | pad(12)) | \(if $k == 0 then "-" else "\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" end | pad(6))"),
     "",
-    "  like for like: pass 1 on diffs of \($big)+ lines (route_reason pass1(lines=N), N >= \($big))",
+    "  like for like: ok pass-1 runs on diffs of \($big)+ lines that ran the model they asked for",
     "  route            |  ok  | median_s | findings/run | CLEAN%",
     "  -----------------+------+----------+--------------+-------",
     ($routed
       | map(select(.g.status == "ok"
-                   and ((.g.route_reason // "") | test("^pass1\\(lines=[0-9]+\\)"))
-                   and (((.g.route_reason | capture("^pass1\\(lines=(?<n>[0-9]+)\\)").n) | tonumber) >= $big)))
+                   and ((.g.model_resolved == null or .g.model == null) or .g.model_resolved == .g.model)
+                   and ((p1lines // -1) >= $big)))
       | group_by(.g.route) | .[]
       | . as $ok | ($ok | length) as $k
       | ($ok | map(select(.g.findings_total != null))) as $scored | ($scored | length) as $ks

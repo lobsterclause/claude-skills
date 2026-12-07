@@ -71,10 +71,19 @@ lrow CLEAN hydrogen:xhigh "pass1(lines=200)+unlisted_fallback" ok 250 2
 lrow CLEAN hydrogen:xhigh "pass1_small(lines=10<80)" ok 50 0
 lrow CLEAN hydrogen:xhigh "pass1(lines=300)" quota 4 0
 lrow CLEAN hydrogen:high "pass2" ok 100 1
+lrow CLEAN hydrogen:xhigh "pass1_small(lines=70<60)" ok 999 9
+# agy served another model than the one asked for: not evidence about neon.
+printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"neon:xhigh","route_reason":"pass1(lines=500)","model":"Gemini 4 Neon (XHigh)","model_resolved":"Gemini 3.8 Flash","status":"ok","duration_s":20,"findings_total":0}}}\n' >>"$LL"
+# Recorded pass_context/diff_lines win over the reason text.
+printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:medium","route_reason":"override","pass_context":1,"diff_lines":400,"status":"ok","duration_s":70,"findings_total":1}}}\n' >>"$LL"
 BAND="$(bash "$M" --runlog "$LL" --since 2026-11-01 2>&1 | sed -n '/like for like/,/compare models/p')"
 grep -Eq 'neon:xhigh +\| +2\* \| +500 \| +4 \(2\)\* \| +50%' <<<"$BAND" && ok "band table: neon:xhigh over its two big pass-1 runs" || bad "band neon row: $BAND"
 grep -Eq 'hydrogen:xhigh +\| +1\* \| +250 \| +2 \(1\)\*' <<<"$BAND" && ok "band table keeps a fallback pass-1 run, drops small-diff and quota laps" || bad "band hydrogen row: $BAND"
 grep -q 'hydrogen:high' <<<"$BAND" && bad "a pass-2 run leaked into the band" || ok "pass-2 runs stay out of the band"
+grep -Eq 'hydrogen:medium +\| +1\* \| +70 ' <<<"$BAND" && ok "recorded pass_context/diff_lines place a run in the band" || bad "recorded fields not used: $BAND"
+jq '.["gemini-pro"].router.small_diff_lines = 60' "$SKILL/references/reviewer_profiles.json" >"$TMP/p60.json"
+BAND60="$(CROSS_REVIEW_PROFILES_FILE="$TMP/p60.json" bash "$M" --runlog "$LL" --since 2026-11-01 2>&1 | sed -n '/like for like/,/compare models/p')"
+grep -Eq 'hydrogen:xhigh +\| +2\* ' <<<"$BAND60" && ok "a lower threshold takes in old pass1_small runs at or over it" || bad "pass1_small not parsed: $BAND60"
 # Mostly quota walls: 25 routed laps but only 5 ok runs is still not enough data.
 QL="$TMP/quota.jsonl"; : >"$QL"
 for i in $(seq 1 5); do printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:xhigh","status":"ok","duration_s":5,"findings_total":1}}}\n' >>"$QL"; done

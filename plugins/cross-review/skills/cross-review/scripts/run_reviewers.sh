@@ -1044,6 +1044,21 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
   # A cache older than the selector's 6h TTL is not authoritative (an explicit
   # --reviewers run bypasses select_roster.sh, which is what refreshes it):
   # treat it as unknown rather than rerouting off a stale list.
+  # A missing or stale cache is refreshed with the same bounded probe
+  # select_roster.sh uses (15s, SIGKILL 5s later: agy can hang for minutes
+  # on a quota wall and ignores SIGTERM), so an explicit --reviewers run does
+  # not dispatch an unlisted trial model unchecked (#255 pass 2). No timeout
+  # binary, or a failed probe: unknown, proceed as before.
+  if [[ ! -s "$_gp_cache" || -n "$(find "$_gp_cache" -mmin +360 2>/dev/null)" ]] && command -v agy >/dev/null 2>&1; then
+    _gp_tb=""
+    for _gp_t in timeout gtimeout /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
+      command -v "$_gp_t" >/dev/null 2>&1 && { _gp_tb="$_gp_t"; break; }
+    done
+    if [[ -n "$_gp_tb" ]] && mkdir -p "$(dirname "$_gp_cache")" 2>/dev/null; then
+      "$_gp_tb" -k 5 15 agy models >"$_gp_cache.tmp.$$" 2>/dev/null && [[ -s "$_gp_cache.tmp.$$" ]] \
+        && mv "$_gp_cache.tmp.$$" "$_gp_cache" || rm -f "$_gp_cache.tmp.$$"
+    fi
+  fi
   [[ -n "$(find "$_gp_cache" -mmin +360 2>/dev/null)" ]] && _gp_cache=""
   if [[ -s "$_gp_cache" && -n "$_gp_pick" ]] && ! agy_model_listed "$_gp_cache" "$_gp_pick"; then
     _gp_alt=""
@@ -1066,7 +1081,7 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
       gemini_pro_route_reason="${gemini_pro_route_reason}+unlisted_no_alternative"
     fi
   fi
-  unset _gp_cache _gp_pick _gp_alt _gp_k _gp_r _gp_n _gp_fam
+  unset _gp_cache _gp_pick _gp_alt _gp_k _gp_r _gp_n _gp_fam _gp_tb _gp_t
 fi
 gemini_pro_route_used=""
 if [[ -n "$gemini_pro_route" ]]; then

@@ -20,7 +20,11 @@ mkdir -p "$T/bin" "$T/home"; export HOME="$T/home"
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
 if [ "$1" = "models" ]; then
-  printf "gemini-4-argon-high\tGemini 4 Argon (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n"; exit 0; fi
+  # run_reviewers.sh probes this on a cold cache: list every fixture route
+  # unless a case sets AGY_MODELS_OUT to a narrower list.
+  if [ -n "${AGY_MODELS_FAIL:-}" ]; then exit 1; fi
+  if [ -n "${AGY_MODELS_OUT:-}" ]; then printf "$AGY_MODELS_OUT"; exit 0; fi
+  for l in Low Medium High XHigh; do for m in Argon Hydrogen Neon; do printf "x\tGemini 4 %s (%s)\n" "$m" "$l"; done; done; exit 0; fi
 for a in "$@"; do printf '%s\n' "$a"; done >"$AGY_ARGV"
 printf "shim review: no findings\n"
 SHIM
@@ -173,11 +177,21 @@ printf 'gemini-4-argon-high\tGemini 4 Argon (High)\ngemini-4-hydrogen-xhigh\tGem
 prior_passes "$T/big" availfam 1
 run "$T/big" availfam --allow-full-rereview
 assert_eq "pass 2 with hydrogen:high unlisted stays on Hydrogen, not the pass-1 model" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
-# a cache past the 6h TTL is not authoritative -> no reroute
+# a cold cache is filled by a bounded `agy models` probe before dispatch (#255)
+rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE"
+AGY_MODELS_OUT='x\tGemini 4 Hydrogen (XHigh)\n' run "$T/big" availcold
+assert_eq "cold cache: probe runs, unlisted pass-1 pick falls to a listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+[[ -s "$CROSS_REVIEW_AGY_MODELS_CACHE" ]] && ok "  the probe wrote the cache" || bad "  no cache written"
+# a cache past the 6h TTL is refreshed by the probe, not trusted
 printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 touch -t 202001010000 "$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availstale
-assert_eq "stale cache is ignored: pick kept" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "stale cache is refreshed (fresh list has the pick): pick kept" "$MODEL" "Gemini 4 Argon (High)"
+# ... and when the refresh fails, a stale list is unknown, not a reason to reroute
+printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+touch -t 202001010000 "$CROSS_REVIEW_AGY_MODELS_CACHE"
+AGY_MODELS_FAIL=1 run "$T/big" availstalefail
+assert_eq "stale cache + failed probe: pick kept" "$MODEL" "Gemini 4 Argon (High)"
 # not in the roster -> the availability block stays silent
 printf '#!/bin/sh\nprintf "shim review: no findings\\n"\n' >"$T/bin/codex"; chmod +x "$T/bin/codex"
 printf 'gemini-9-other\tSome Other Model\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"   # fresh mtime: the guard, not staleness, must keep it silent
