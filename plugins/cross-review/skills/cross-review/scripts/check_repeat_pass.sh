@@ -98,7 +98,68 @@ done
 
 # Fall back to git only for what the caller omitted, so the guard is fully
 # testable without a repo (and usable from inside one without plumbing).
-[[ -z "$project"  ]] && project="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
+# The project is the REPOSITORY, not the checkout (#259). cross-review runs each
+# pass in its own linked worktree named cr-<id>-<timestamp>-<pid>, so keying on
+# the checkout's directory (--show-toplevel) minted a new key every pass: the
+# guard found no prior round, --pass-context answered 1 forever, and the codex
+# ladder and gemini-pro router treated every pass as the first (468 of 475
+# later codex passes, 2026-11-14..12-07).
+#
+# The repository is found through its MAIN worktree, the first entry of
+# `git worktree list --porcelain`, which every linked worktree reports the same
+# way and which git prints as an absolute path (no CDPATH lookup). That holds
+# for bare repos, --separate-git-dir checkouts and submodules too. Its identity
+# comes from derive_project (lib_project_namespace.sh, the #39 rule the finding
+# fingerprints use): remote:<host>/<owner>/<repo> when there is an origin, else
+# path:<resolved main worktree>, so two repos that share a directory name never
+# share a key. Outside a repository the old basename fallback stays.
+#
+# Read NUL-delimited so a path with a newline is taken whole; git before 2.36
+# has no -z, so the line form follows. An origin that is a LOCAL path
+# (../upstream.git, /srv/x.git, sub/a:b.git, file://...) names a different
+# repository for each checkout that resolves it, so it is not an identity: use
+# the path namespace for those. Git reads host:path as ssh only when no "/"
+# comes before the first ":". A main worktree that exists but cannot be entered
+# would collapse to the bare "path:" key; then the resolved common git dir
+# keys it, which every linked worktree also shares. Paths are resolved with
+# their trailing newlines kept. (#260 passes 2-3.)
+_resolve() {  # _resolve <dir>: sets _rp to the physical path, whole
+  local r; _rp=""
+  r="$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P && echo x)" || return 1
+  _rp="${r%$'\n'x}"
+}
+if [[ -z "$project" ]]; then
+  _main=""
+  IFS= read -r -d '' _main < <(git worktree list --porcelain -z 2>/dev/null) || true
+  [[ -z "$_main" ]] && { IFS= read -r _main < <(git worktree list --porcelain 2>/dev/null) || true; }
+  case "$_main" in "worktree "*) _main="${_main#worktree }" ;; *) _main="" ;; esac
+  if [[ -n "$_main" && -d "$_main" && -x "$_main" ]]; then
+    # shellcheck source=lib_project_namespace.sh
+    . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/lib_project_namespace.sh"
+    _origin="$(git -C "$_main" remote get-url origin 2>/dev/null || true)"
+    _pre="${_origin%%:*}"
+    if [[ "$_origin" != *:* || -z "$_pre" || "$_pre" == */* || "$_origin" == [Ff][Ii][Ll][Ee]://* ]]; then
+      _origin_local=1
+    else
+      _origin_local=0
+    fi
+    if [[ -n "$_origin" && "$_origin_local" == 1 ]]; then
+      _resolve "$_main" && [[ -n "$_rp" ]] && project="path:$_rp"
+    else
+      project="$(derive_project "$_main")"
+      # derive_project's own path branch strips trailing newlines; redo it whole.
+      [[ "$project" == path:* ]] && { project=""; _resolve "$_main" && [[ -n "$_rp" ]] && project="path:$_rp"; }
+    fi
+    unset _origin _origin_local _pre
+  fi
+  if [[ -z "$project" ]]; then
+    _gcd="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+    [[ -n "$_gcd" ]] && _resolve "$_gcd" && [[ -n "$_rp" ]] && project="gitdir:$_rp"
+    unset _gcd
+  fi
+  [[ -z "$project" ]] && project="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
+  unset _main _rp
+fi
 [[ -z "$branch"   ]] && branch="$(git symbolic-ref --short -q HEAD 2>/dev/null || true)"
 [[ -z "$head_sha" ]] && head_sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
 
@@ -138,7 +199,7 @@ if [[ -z "$project" || -z "$branch" || -z "$head_sha" ]]; then
   exit 0
 fi
 
-skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+skill_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 [[ -z "$state_dir" ]] && state_dir="${CROSS_REVIEW_STATE_DIR:-$skill_dir/state}/last_base"
 
 # Flatten the key: a branch name legitimately contains '/', which would

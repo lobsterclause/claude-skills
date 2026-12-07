@@ -433,7 +433,7 @@ cr_glm_baseline_on  && fallback_fleet="$fallback_fleet,glm-coding"
 cr_kimi_baseline_on && fallback_fleet="$fallback_fleet,kimi"
 cr_openrouter_on    && fallback_fleet="$fallback_fleet,glm"
 if [[ -z "$reviewers" ]]; then
-  selector="$(cd "$(dirname "$0")" && pwd)/select_roster.sh"
+  selector="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/select_roster.sh"
   if [[ -x "$selector" ]]; then
     # The selector's fail-closed exit (3: a baseline is not installed) is a
     # verdict, not an outage. Treating every nonzero as "selector unavailable"
@@ -840,7 +840,7 @@ _guard_id_args=()
 # when paths are set -- every full-diff key is unchanged.
 [[ -n "$paths_hash" ]] && _guard_id_args+=(--paths-hash "$paths_hash")
 
-_guard="$(cd "$(dirname "$0")" && pwd)/check_repeat_pass.sh"
+_guard="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/check_repeat_pass.sh"
 _base_sha="$(git rev-parse --verify --quiet "$base^{commit}" 2>/dev/null || echo "")"
 _head_sha="$(git rev-parse --verify --quiet HEAD 2>/dev/null || echo "")"
 if [[ -f "$_guard" && -n "$_base_sha" && -n "$_head_sha" ]]; then
@@ -1800,7 +1800,7 @@ build_review_background() {
   printf '%s' "$text"
 }
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 
 # budgeted_diff <cap_lines>
 # The branch diff (path-filtered when --paths is set) fitted to <cap_lines>.

@@ -333,7 +333,9 @@ if [[ -f "$RR" ]] && command -v git >/dev/null 2>&1; then
   B="$(cat "$TMP/base_sha")"; H1="$(cat "$TMP/head1")"
 
   export CROSS_REVIEW_STATE_DIR="$TMP/integ_state"
-  bash "$GUARD" --record --project repo --branch feat/guard     --base-sha "$B" --head-sha "$H1" >/dev/null 2>&1
+  # Derived, not --project: the key is whatever run_reviewers.sh will derive
+  # from inside the repo (#259 changed it from the directory basename).
+  (cd "$REPO" && bash "$GUARD" --record --branch feat/guard     --base-sha "$B" --head-sha "$H1") >/dev/null 2>&1
   # a fix commit lands, then the caller wrongly re-uses the original base
   (cd "$REPO" && echo three >> f.txt && git commit -qam fix2) >/dev/null 2>&1
 
@@ -498,6 +500,104 @@ STUB
   else
     bad "env channel"; echo "      argv: $(tr '\n' ' ' < "$TMP/dargv5" 2>/dev/null)"
   fi
+
+  # ── each pass in its OWN linked worktree, as worktree.sh runs them (#259) ──
+  # The project half of the key came from the checkout's directory, which is a
+  # new cr-<id>-<ts> worktree every pass, so pass 2 always read as pass 1.
+  WT1="$TMP/cr-pr-888-1"; WT2="$TMP/cr-pr-888-2"
+  (cd "$DREPO" && git worktree add -q --detach "$WT1" HEAD) >/dev/null 2>&1
+  WH1="$(cd "$WT1" && git rev-parse HEAD)"
+  (cd "$DREPO" && echo wt >> f.txt && git commit -qam wt2 && git worktree add -q --detach "$WT2" HEAD) >/dev/null 2>&1
+  wt_run() {  # wt_run <worktree> <argv_out> [extra args...]
+    local wt="$1" argv_out="$2"; shift 2
+    (cd "$wt" && HOME="$FAKE_HOME" NVM_DIR="$TMP/no-nvm" \
+      CROSS_REVIEW_STATE_DIR="$TMP/wt_state" CODEX_ARGV_OUT="$argv_out" PATH="$BIN:/opt/homebrew/bin:/usr/bin:/bin" \
+      timeout 120 bash "$RR" --out "$(mktemp -d "$TMP/wt_out.XXXXXX")" --reviewers codex --timeout-codex 30 --subject-id pr-888 "$@") >/dev/null 2>&1
+  }
+  wt_run "$WT1" "$TMP/wargv1" --base "$DB"
+  wt_run "$WT2" "$TMP/wargv2" --base "$WH1" --prev-severity High
+  if grep -q 'model_reasoning_effort="high"' "$TMP/wargv2" 2>/dev/null; then
+    ok "pass 2 in a NEW worktree of the same repo reads as pass 2 (ladder escalates)"
+  else
+    bad "pass 2 in a new worktree read as pass 1"; echo "      argv: $(tr '\n' ' ' < "$TMP/wargv2" 2>/dev/null)"
+  fi
+  got="$(cd "$WT2" && bash "$GUARD" --state-dir "$TMP/wt_state/last_base" --branch pr-888 --pass-context 2>/dev/null)"
+  assert_pc="${got:-empty}"
+  [[ "$assert_pc" == 3 ]] && ok "--pass-context from either worktree counts both passes (next = 3)" || bad "--pass-context from WT2: $assert_pc (want 3)"
+  pj1="$(cd "$WT1" && bash "$GUARD" --state-dir "$TMP/wt_pj" --branch b --base-sha a --head-sha h1 --record >/dev/null 2>&1; ls "$TMP/wt_pj")"
+  pj0="$(cd "$DREPO" && bash "$GUARD" --state-dir "$TMP/wt_pj0" --branch b --base-sha a --head-sha h1 --record >/dev/null 2>&1; ls "$TMP/wt_pj0")"
+  [[ -n "$pj1" && "$pj1" == "$pj0" ]] && ok "a linked worktree and its main checkout share one key" || bad "worktree key '$pj1' != checkout key '$pj0'"
+
+  # keyfile <dir> [env...]: the record file the guard writes from <dir>, no --project.
+  keyfile() {
+    local d="$1" sd; shift; sd="$(mktemp -d "$TMP/kf.XXXXXX")"
+    (cd "$d" && env "$@" bash "$GUARD" --state-dir "$sd" --branch b --base-sha a --head-sha h1 --record) >/dev/null 2>&1
+    ls "$sd"
+  }
+  mkrepo() { mkdir -p "$1" && (cd "$1" && git init -q . && git config user.email t@t && git config user.name t && echo x > f && git add f && git commit -qm i) >/dev/null 2>&1; }
+  # Two unrelated repos that share a directory name must not share a key (#260 pass 1).
+  mkrepo "$TMP/orga/api"; mkrepo "$TMP/orgb/api"
+  ka="$(keyfile "$TMP/orga/api")"; kb="$(keyfile "$TMP/orgb/api")"
+  [[ -n "$ka" && "$ka" != "$kb" ]] && ok "same-named repos (no remote) get different keys" || bad "same-named repos collide: $ka"
+  (cd "$TMP/orga/api" && git remote add origin https://github.com/org-a/api.git; cd "$TMP/orgb/api" && git remote add origin git@github.com:org-b/api.git) >/dev/null 2>&1
+  ka="$(keyfile "$TMP/orga/api")"; kb="$(keyfile "$TMP/orgb/api")"
+  [[ -n "$ka" && "$ka" != "$kb" ]] && ok "same-named repos with different origins get different keys" || bad "same-named remotes collide: $ka"
+  # A clone of org-a/api under another name shares org-a/api's key (identity, not directory).
+  (git clone -q "$TMP/orga/api" "$TMP/elsewhere" && cd "$TMP/elsewhere" && git remote set-url origin https://github.com/org-a/api.git) >/dev/null 2>&1
+  [[ "$(keyfile "$TMP/elsewhere")" == "$ka" ]] && ok "two clones of one origin share a key" || bad "clones of one origin differ"
+  # A bare repo's linked worktrees share one key (gemini-pro, #260 pass 1).
+  # No origin on these fixtures, so they exercise the path branch, not remote: (gemini-pro, #260 pass 2).
+  (git clone -q --bare "$TMP/orga/api" "$TMP/bare.git" && git -C "$TMP/bare.git" remote remove origin && git -C "$TMP/bare.git" worktree add -q --detach "$TMP/cr-bare-1" && git -C "$TMP/bare.git" worktree add -q --detach "$TMP/cr-bare-2") >/dev/null 2>&1
+  kb1="$(keyfile "$TMP/cr-bare-1")"; kb2="$(keyfile "$TMP/cr-bare-2")"
+  [[ -n "$kb1" && "$kb1" == "$kb2" && "$kb1" != *cr-bare* ]] && ok "a bare repo's worktrees share one key" || bad "bare worktrees: '$kb1' vs '$kb2'"
+  (git clone -q --bare "$TMP/orga/api" "$TMP/bare2.git" && git -C "$TMP/bare2.git" remote remove origin && git -C "$TMP/bare2.git" worktree add -q --detach "$TMP/cr-bare-1b") >/dev/null 2>&1
+  kb3="$(keyfile "$TMP/cr-bare-1b")"
+  [[ -n "$kb3" && "$kb3" != "$kb1" ]] && ok "two no-remote bare repos get different keys" || bad "no-remote bare repos collide: $kb3"
+  # --separate-git-dir: the checkout and its linked worktrees share one key.
+  (mkdir -p "$TMP/meta" && git clone -q --separate-git-dir "$TMP/meta/.git" "$TMP/orga/api" "$TMP/sep" && git -C "$TMP/sep" remote remove origin && git -C "$TMP/sep" worktree add -q --detach "$TMP/cr-sep-1") >/dev/null 2>&1
+  ks0="$(keyfile "$TMP/sep")"; ks1="$(keyfile "$TMP/cr-sep-1")"
+  [[ -n "$ks0" && "$ks0" == "$ks1" && "$ks0" != "$(keyfile "$TMP/orga/api")" ]] && ok "a --separate-git-dir checkout and its worktree share one key" || bad "separate git dir: '$ks0' vs '$ks1'"
+  # A relative local origin names a different repo per checkout, so it is not an identity (codex, #260 pass 2).
+  mkrepo "$TMP/x1/repo"; mkrepo "$TMP/x2/repo"
+  (cd "$TMP/x1/repo" && git remote add origin ../upstream.git; cd "$TMP/x2/repo" && git remote add origin ../upstream.git) >/dev/null 2>&1
+  kx1="$(keyfile "$TMP/x1/repo")"; kx2="$(keyfile "$TMP/x2/repo")"
+  [[ -n "$kx1" && "$kx1" != "$kx2" ]] && ok "repos with the same relative local origin get different keys" || bad "relative local origins collide: $kx1"
+  # CDPATH pointing at another checkout does not change the key (codex, #260 pass 1).
+  [[ "$(keyfile "$TMP/orga/api" CDPATH="$TMP/orgb/api")" == "$(keyfile "$TMP/orga/api")" ]] && ok "CDPATH does not redirect the key" || bad "CDPATH changed the key"
+  # The guard run by a RELATIVE path while CDPATH holds a decoy scripts/ dir still
+  # finds its own library (codex + gemini-pro, #260 pass 2).
+  mkrepo "$TMP/orgc/tool"; mkdir -p "$TMP/orgc/tool/scripts" "$TMP/decoy/scripts"
+  cp "$GUARD" "$(dirname "$GUARD")/lib_project_namespace.sh" "$TMP/orgc/tool/scripts/"
+  krel() { local sd; sd="$(mktemp -d "$TMP/kr.XXXXXX")"; (cd "$TMP/orgc/tool" && env "$@" bash scripts/check_repeat_pass.sh --state-dir "$sd" --branch b --base-sha a --head-sha h1 --record) >/dev/null 2>&1; ls "$sd"; }
+  kr0="$(krel)"; kr1="$(krel CDPATH="$TMP/decoy")"
+  [[ -n "$kr0" && "$kr0" == "$kr1" ]] && ok "a relative-path guard ignores a CDPATH decoy" || bad "relative guard under CDPATH: '$kr0' vs '$kr1'"
+  # ...and its default state dir (skill_dir) is not redirected either (gemini-pro, #260 pass 3).
+  (cd "$TMP/orgc/tool" && env -u CROSS_REVIEW_STATE_DIR CDPATH="$TMP/decoy" bash scripts/check_repeat_pass.sh --branch b --base-sha a --head-sha h1 --record) >/dev/null 2>&1
+  [[ -n "$(ls "$TMP/orgc/tool/state/last_base" 2>/dev/null)" && ! -e "$TMP/decoy/state" ]] && ok "the default state dir ignores a CDPATH decoy" || bad "default state dir followed CDPATH"
+  # run_reviewers.sh finds the guard and its siblings without consulting CDPATH (glm-coding, #260 pass 3).
+  if grep -q '\$(cd "\$(dirname "\$0")"' "$SKILL_DIR/scripts/run_reviewers.sh"; then bad "run_reviewers.sh resolves its dir through CDPATH"; else ok "run_reviewers.sh resolves its dir with CDPATH cleared"; fi
+  # Git reads host:path as ssh only when no "/" precedes the ":"; FILE:// is a local URL in any case (codex + gemini-pro, #260 pass 3).
+  for o in 'sub/a:b.git' 'FILE:///srv/x.git'; do
+    rm -rf "$TMP/y1" "$TMP/y2"; mkrepo "$TMP/y1/repo"; mkrepo "$TMP/y2/repo"
+    git -C "$TMP/y1/repo" remote add origin "$o"; git -C "$TMP/y2/repo" remote add origin "$o"
+    ky1="$(keyfile "$TMP/y1/repo")"; ky2="$(keyfile "$TMP/y2/repo")"
+    [[ -n "$ky1" && "$ky1" != "$ky2" ]] && ok "local origin '$o' keys on the path" || bad "local origin '$o' collides: $ky1"
+  done
+  # A trailing newline is part of the path (codex, #260 pass 3).
+  mkrepo "$TMP/nl/repo"; mkrepo "$TMP/nl/repo"$'\n'
+  kn1="$(keyfile "$TMP/nl/repo")"; kn2="$(keyfile "$TMP/nl/repo"$'\n')"
+  [[ -n "$kn1" && -n "$kn2" && "$kn1" != "$kn2" ]] && ok "a path with a trailing newline gets its own key" || bad "trailing-newline paths collide: '$kn1' vs '$kn2'"
+  # Git before 2.36 has no 'worktree list -z'; with no worktree list at all the
+  # common git dir keys it. Linked worktrees still share one key (codex + glm-coding, #260 pass 3).
+  mkrepo "$TMP/og/repo"; git -C "$TMP/og/repo" worktree add -q --detach "$TMP/cr-og-1" >/dev/null 2>&1; git -C "$TMP/og/repo" worktree add -q --detach "$TMP/cr-og-2" >/dev/null 2>&1
+  REALGIT="$(command -v git)"; mkdir -p "$TMP/shim-noz" "$TMP/shim-nowt"
+  printf '#!/bin/bash\nfor a in "$@"; do [[ "$a" == -z ]] && { echo "unknown switch z" >&2; exit 129; }; done\nexec "%s" "$@"\n' "$REALGIT" > "$TMP/shim-noz/git"
+  printf '#!/bin/bash\n[[ "$1" == worktree ]] && exit 1\nexec "%s" "$@"\n' "$REALGIT" > "$TMP/shim-nowt/git"
+  chmod +x "$TMP/shim-noz/git" "$TMP/shim-nowt/git"
+  for shim in noz nowt; do
+    k1="$(keyfile "$TMP/cr-og-1" PATH="$TMP/shim-$shim:$PATH")"; k2="$(keyfile "$TMP/cr-og-2" PATH="$TMP/shim-$shim:$PATH")"
+    [[ -n "$k1" && "$k1" == "$k2" && "$k1" != *cr-og* ]] && ok "linked worktrees share a key when git has no worktree list ($shim)" || bad "$shim: '$k1' vs '$k2'"
+  done
 
   # An explicit flag outranks the derivation, in both directions.
   effort_run "$TMP/eff_state2" "$TMP/argv3" --codex-effort low
