@@ -114,35 +114,51 @@ done
 # path:<resolved main worktree>, so two repos that share a directory name never
 # share a key. Outside a repository the old basename fallback stays.
 #
-# Read NUL-delimited so a path with a newline is taken whole. An origin that is
-# a LOCAL path (../upstream.git, /srv/x.git, file://...) names a different
+# Read NUL-delimited so a path with a newline is taken whole; git before 2.36
+# has no -z, so the line form follows. An origin that is a LOCAL path
+# (../upstream.git, /srv/x.git, sub/a:b.git, file://...) names a different
 # repository for each checkout that resolves it, so it is not an identity: use
-# the path namespace for those. A main worktree that exists but cannot be
-# entered would collapse to the bare "path:" key, so it falls back instead.
-# (#260 pass 2.)
+# the path namespace for those. Git reads host:path as ssh only when no "/"
+# comes before the first ":". A main worktree that exists but cannot be entered
+# would collapse to the bare "path:" key; then the resolved common git dir
+# keys it, which every linked worktree also shares. Paths are resolved with
+# their trailing newlines kept. (#260 passes 2-3.)
+_resolve() {  # _resolve <dir>: sets _rp to the physical path, whole
+  local r; _rp=""
+  r="$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P && echo x)" || return 1
+  _rp="${r%$'\n'x}"
+}
 if [[ -z "$project" ]]; then
   _main=""
   IFS= read -r -d '' _main < <(git worktree list --porcelain -z 2>/dev/null) || true
-  _main="${_main#worktree }"
+  [[ -z "$_main" ]] && { IFS= read -r _main < <(git worktree list --porcelain 2>/dev/null) || true; }
+  case "$_main" in "worktree "*) _main="${_main#worktree }" ;; *) _main="" ;; esac
   if [[ -n "$_main" && -d "$_main" && -x "$_main" ]]; then
     # shellcheck source=lib_project_namespace.sh
     . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/lib_project_namespace.sh"
     _origin="$(git -C "$_main" remote get-url origin 2>/dev/null || true)"
-    case "$_origin" in
-      /*|.*|~*|file://*) _origin_local=1 ;;
-      *://*|*:*) _origin_local=0 ;;
-      *) _origin_local=1 ;;
-    esac
+    _pre="${_origin%%:*}"
+    if [[ "$_origin" != *:* || -z "$_pre" || "$_pre" == */* || "$_origin" == [Ff][Ii][Ll][Ee]://* ]]; then
+      _origin_local=1
+    else
+      _origin_local=0
+    fi
     if [[ -n "$_origin" && "$_origin_local" == 1 ]]; then
-      project="path:$(CDPATH='' cd -- "$_main" && pwd -P)"
+      _resolve "$_main" && [[ -n "$_rp" ]] && project="path:$_rp"
     else
       project="$(derive_project "$_main")"
+      # derive_project's own path branch strips trailing newlines; redo it whole.
+      [[ "$project" == path:* ]] && { project=""; _resolve "$_main" && [[ -n "$_rp" ]] && project="path:$_rp"; }
     fi
-    [[ "$project" == "path:" ]] && project=""
-    unset _origin _origin_local
+    unset _origin _origin_local _pre
+  fi
+  if [[ -z "$project" ]]; then
+    _gcd="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+    [[ -n "$_gcd" ]] && _resolve "$_gcd" && [[ -n "$_rp" ]] && project="gitdir:$_rp"
+    unset _gcd
   fi
   [[ -z "$project" ]] && project="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
-  unset _main
+  unset _main _rp
 fi
 [[ -z "$branch"   ]] && branch="$(git symbolic-ref --short -q HEAD 2>/dev/null || true)"
 [[ -z "$head_sha" ]] && head_sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"

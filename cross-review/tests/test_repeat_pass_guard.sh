@@ -571,6 +571,33 @@ STUB
   krel() { local sd; sd="$(mktemp -d "$TMP/kr.XXXXXX")"; (cd "$TMP/orgc/tool" && env "$@" bash scripts/check_repeat_pass.sh --state-dir "$sd" --branch b --base-sha a --head-sha h1 --record) >/dev/null 2>&1; ls "$sd"; }
   kr0="$(krel)"; kr1="$(krel CDPATH="$TMP/decoy")"
   [[ -n "$kr0" && "$kr0" == "$kr1" ]] && ok "a relative-path guard ignores a CDPATH decoy" || bad "relative guard under CDPATH: '$kr0' vs '$kr1'"
+  # ...and its default state dir (skill_dir) is not redirected either (gemini-pro, #260 pass 3).
+  (cd "$TMP/orgc/tool" && env -u CROSS_REVIEW_STATE_DIR CDPATH="$TMP/decoy" bash scripts/check_repeat_pass.sh --branch b --base-sha a --head-sha h1 --record) >/dev/null 2>&1
+  [[ -n "$(ls "$TMP/orgc/tool/state/last_base" 2>/dev/null)" && ! -e "$TMP/decoy/state" ]] && ok "the default state dir ignores a CDPATH decoy" || bad "default state dir followed CDPATH"
+  # run_reviewers.sh finds the guard and its siblings without consulting CDPATH (glm-coding, #260 pass 3).
+  if grep -q '\$(cd "\$(dirname "\$0")"' "$SKILL_DIR/scripts/run_reviewers.sh"; then bad "run_reviewers.sh resolves its dir through CDPATH"; else ok "run_reviewers.sh resolves its dir with CDPATH cleared"; fi
+  # Git reads host:path as ssh only when no "/" precedes the ":"; FILE:// is a local URL in any case (codex + gemini-pro, #260 pass 3).
+  for o in 'sub/a:b.git' 'FILE:///srv/x.git'; do
+    rm -rf "$TMP/y1" "$TMP/y2"; mkrepo "$TMP/y1/repo"; mkrepo "$TMP/y2/repo"
+    git -C "$TMP/y1/repo" remote add origin "$o"; git -C "$TMP/y2/repo" remote add origin "$o"
+    ky1="$(keyfile "$TMP/y1/repo")"; ky2="$(keyfile "$TMP/y2/repo")"
+    [[ -n "$ky1" && "$ky1" != "$ky2" ]] && ok "local origin '$o' keys on the path" || bad "local origin '$o' collides: $ky1"
+  done
+  # A trailing newline is part of the path (codex, #260 pass 3).
+  mkrepo "$TMP/nl/repo"; mkrepo "$TMP/nl/repo"$'\n'
+  kn1="$(keyfile "$TMP/nl/repo")"; kn2="$(keyfile "$TMP/nl/repo"$'\n')"
+  [[ -n "$kn1" && -n "$kn2" && "$kn1" != "$kn2" ]] && ok "a path with a trailing newline gets its own key" || bad "trailing-newline paths collide: '$kn1' vs '$kn2'"
+  # Git before 2.36 has no 'worktree list -z'; with no worktree list at all the
+  # common git dir keys it. Linked worktrees still share one key (codex + glm-coding, #260 pass 3).
+  mkrepo "$TMP/og/repo"; git -C "$TMP/og/repo" worktree add -q --detach "$TMP/cr-og-1" >/dev/null 2>&1; git -C "$TMP/og/repo" worktree add -q --detach "$TMP/cr-og-2" >/dev/null 2>&1
+  REALGIT="$(command -v git)"; mkdir -p "$TMP/shim-noz" "$TMP/shim-nowt"
+  printf '#!/bin/bash\nfor a in "$@"; do [[ "$a" == -z ]] && { echo "unknown switch z" >&2; exit 129; }; done\nexec "%s" "$@"\n' "$REALGIT" > "$TMP/shim-noz/git"
+  printf '#!/bin/bash\n[[ "$1" == worktree ]] && exit 1\nexec "%s" "$@"\n' "$REALGIT" > "$TMP/shim-nowt/git"
+  chmod +x "$TMP/shim-noz/git" "$TMP/shim-nowt/git"
+  for shim in noz nowt; do
+    k1="$(keyfile "$TMP/cr-og-1" PATH="$TMP/shim-$shim:$PATH")"; k2="$(keyfile "$TMP/cr-og-2" PATH="$TMP/shim-$shim:$PATH")"
+    [[ -n "$k1" && "$k1" == "$k2" && "$k1" != *cr-og* ]] && ok "linked worktrees share a key when git has no worktree list ($shim)" || bad "$shim: '$k1' vs '$k2'"
+  done
 
   # An explicit flag outranks the derivation, in both directions.
   effort_run "$TMP/eff_state2" "$TMP/argv3" --codex-effort low
