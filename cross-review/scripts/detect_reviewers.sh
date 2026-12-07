@@ -95,9 +95,10 @@ if has agy; then
       mkdir -p "$(dirname "$models_cache")"
       models_tmp="$models_cache.tmp.$$"
       if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null && [[ -s "$models_tmp" ]]; then
-        mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed"
+        mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed" 2>/dev/null || true
       else
-        rm -f "$models_tmp"; : >"$models_cache.probe_failed"
+        # Best effort: a read-only cache dir must not abort detection (#257 pass 3).
+        rm -f "$models_tmp" 2>/dev/null || true; { : >"$models_cache.probe_failed"; } 2>/dev/null || true
       fi
     fi
   fi

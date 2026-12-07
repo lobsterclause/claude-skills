@@ -275,6 +275,11 @@ rm -f "$EC.probe_failed"; printf 'x\tSome Other Model\n' >"$EC"; touch -t 202001
 assert_eq "detect_reviewers: an expired list after a failed probe is unknown (gemini-pro available)" \
   "$(AGY_MODELS_FAIL=1 CROSS_REVIEW_AGY_MODELS_CACHE="$EC" bash "$S/detect_reviewers.sh" 2>/dev/null | jq '."gemini-pro"')" "true"
 [[ -f "$EC.probe_failed" ]] && ok "detect_reviewers: a failed probe leaves the cooldown marker" || bad "detect left no marker"
+# A read-only cache dir: the marker cannot be written, detection still answers (#257 pass 3).
+RO="$T/ro-cache"; mkdir -p "$RO"; printf 'x\tSome Other Model\n' >"$RO/agy.txt"; touch -t 202001010000 "$RO/agy.txt"; chmod 555 "$RO"
+ro_out="$(AGY_MODELS_FAIL=1 CROSS_REVIEW_AGY_MODELS_CACHE="$RO/agy.txt" bash "$S/detect_reviewers.sh" 2>/dev/null)"
+chmod 755 "$RO"
+assert_eq "detect_reviewers: read-only cache dir still prints JSON (gemini-pro unknown -> available)" "$(jq '."gemini-pro"' <<<"$ro_out" 2>/dev/null)" "true"
 
 echo "── availability follows the routed models ──"
 # Only a Flash model listed -> no Argon/Hydrogen -> gemini-pro unavailable.

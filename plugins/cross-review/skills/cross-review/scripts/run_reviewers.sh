@@ -997,10 +997,11 @@ case "$gemini_pro_pass" in ''|*[!0-9]*) gemini_pro_pass=1 ;; esac
 # ps_args: on a --paths round, size the diff the seat is sent, not the
 # whole branch.
 # Only when gemini-pro is in the round (a codex-only pass needs no count), and
-# streamed with --no-ext-diff so a configured external diff driver never
-# runs or holds the round (#257 pass 2).
+# streamed with --no-ext-diff --no-textconv --submodule=short so no external
+# diff driver or textconv helper runs or holds the round, nested submodule
+# diffs included (#257 passes 2-3).
 if [[ ",${reviewers//[[:space:]]/}," == *,gemini-pro,* ]]; then
-  gemini_pro_diff_lines="$(git diff --no-ext-diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l; exit "${PIPESTATUS[0]}")" \
+  gemini_pro_diff_lines="$(git diff --no-ext-diff --no-textconv --submodule=short "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l; exit "${PIPESTATUS[0]}")" \
     || gemini_pro_diff_lines=""
   gemini_pro_diff_lines="${gemini_pro_diff_lines//[[:space:]]/}"
   case "$gemini_pro_diff_lines" in ''|*[!0-9]*) gemini_pro_diff_lines="" ;; esac
@@ -1064,9 +1065,9 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
     done
     if [[ -n "$_gp_tb" ]] && mkdir -p "$(dirname "$_gp_cache")" 2>/dev/null; then
       if "$_gp_tb" -k 5 15 agy models >"$_gp_cache.tmp.$$" 2>/dev/null && [[ -s "$_gp_cache.tmp.$$" ]]; then
-        mv "$_gp_cache.tmp.$$" "$_gp_cache"; rm -f "$_gp_cache.probe_failed"
+        mv "$_gp_cache.tmp.$$" "$_gp_cache"; rm -f "$_gp_cache.probe_failed" 2>/dev/null || true
       else
-        rm -f "$_gp_cache.tmp.$$"; : >"$_gp_cache.probe_failed"
+        rm -f "$_gp_cache.tmp.$$"; { : >"$_gp_cache.probe_failed"; } 2>/dev/null || true
       fi
     fi
   fi

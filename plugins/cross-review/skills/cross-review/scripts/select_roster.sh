@@ -207,9 +207,9 @@ if command -v agy >/dev/null 2>&1; then
       # probe straight away (#255 pass 3).
       # Empty output is a failed probe too (#256), as in run_reviewers.sh.
       if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null && [[ -s "$models_tmp" ]]; then
-        mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed"
+        mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed" 2>/dev/null || true
       else
-        rm -f "$models_tmp"; : >"$models_cache.probe_failed"
+        rm -f "$models_tmp" 2>/dev/null || true; { : >"$models_cache.probe_failed"; } 2>/dev/null || true
       fi
     fi
     # No timeout binary anywhere → do NOT probe unbounded (an unhealthy agy
