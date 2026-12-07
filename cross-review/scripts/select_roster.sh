@@ -184,7 +184,8 @@ if command -v agy >/dev/null 2>&1; then
   models_cache="${CROSS_REVIEW_AGY_MODELS_CACHE:-$HOME/.cross-review/cache/agy_models.txt}"
   cache_dir="$(dirname "$models_cache")"
   mkdir -p "$cache_dir"
-  if [[ ! -s "$models_cache" || -n "$(find "$models_cache" -mmin +360 2>/dev/null)" ]]; then
+  if [[ ! -s "$models_cache" || -n "$(find "$models_cache" -mmin +360 2>/dev/null)" ]] \
+     && [[ -z "$(find "$models_cache.probe_failed" -mmin -10 2>/dev/null)" ]]; then
     # PID-suffixed temp: concurrent selector runs (splitstream rounds) would
     # interleave writes into a shared .tmp before the atomic mv (kimi finding,
     # PR #18 pass 1).
@@ -204,17 +205,20 @@ if command -v agy >/dev/null 2>&1; then
       # hung for minutes) — escalate to SIGKILL 5s after TERM.
       # A failure leaves a marker so run_reviewers.sh does not repeat the
       # probe straight away (#255 pass 3).
-      if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null; then
-        mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed"
+      # Empty output is a failed probe too (#256), as in run_reviewers.sh.
+      if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null && [[ -s "$models_tmp" ]]; then
+        mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed" 2>/dev/null || true
       else
-        rm -f "$models_tmp"; : >"$models_cache.probe_failed"
+        rm -f "$models_tmp" 2>/dev/null || true; { : >"$models_cache.probe_failed"; } 2>/dev/null || true
       fi
     fi
     # No timeout binary anywhere → do NOT probe unbounded (an unhealthy agy
     # can hang for minutes and block every review at roster selection —
     # codex P2, PR #18 pass 2). Fall through to the assume-Pro path below.
   fi
-  if [[ -s "$models_cache" ]]; then
+  # A list past the 6h TTL that the probe could not replace is unknown, not
+  # authoritative: it must not drop gemini-pro from the draw (#257).
+  if [[ -s "$models_cache" && -z "$(find "$models_cache" -mmin +360 2>/dev/null)" ]]; then
     # Slug or display name — see detect_reviewers.sh (agy 1.1.10 switched).
     # Available when any model on the profile's gemini-pro routes is listed.
     agy_routes_listed "$models_cache" "${CROSS_REVIEW_PROFILES_FILE:-$script_dir/../references/reviewer_profiles.json}" && POOL+=(gemini-pro)

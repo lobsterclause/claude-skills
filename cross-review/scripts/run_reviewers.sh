@@ -988,6 +988,24 @@ gemini_pro_diff_lines=""
 gemini_pro_pass="${_pc:-1}"
 case "$gemini_pro_pass" in ''|*[!0-9]*) gemini_pro_pass=1 ;; esac
 (( gemini_pro_pass < 1 )) && gemini_pro_pass=1
+# Diff size, measured the same way whether the route is pinned or routed and
+# on every pass, so measure_gemini_route.sh can band runs in one unit and
+# decide pass-1 eligibility from the logged round, not pass_context (#256, #257).
+# A failed `git diff` must read as "size unknown" (-> router.pass1), not as
+# 0 lines (-> pass1_small): `| wc -l` would print 0 and hide the failure.
+# (gemini-pro, #196 pass 3.)
+# ps_args: on a --paths round, size the diff the seat is sent, not the
+# whole branch.
+# Only when gemini-pro is in the round (a codex-only pass needs no count), and
+# streamed with --no-ext-diff --no-textconv --submodule=short so no external
+# diff driver or textconv helper runs or holds the round, nested submodule
+# diffs included (#257 passes 2-3).
+if [[ ",${reviewers//[[:space:]]/}," == *,gemini-pro,* ]]; then
+  gemini_pro_diff_lines="$(git diff --no-ext-diff --no-textconv --submodule=short "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null | wc -l; exit "${PIPESTATUS[0]}")" \
+    || gemini_pro_diff_lines=""
+  gemini_pro_diff_lines="${gemini_pro_diff_lines//[[:space:]]/}"
+  case "$gemini_pro_diff_lines" in ''|*[!0-9]*) gemini_pro_diff_lines="" ;; esac
+fi
 if [[ -n "$gemini_pro_route" ]]; then
   gemini_pro_route="$(printf '%s' "$gemini_pro_route" | tr '[:upper:]' '[:lower:]')"
   if [[ -n "$(profile_map_get gemini-pro routes "$gemini_pro_route")" ]]; then
@@ -1009,19 +1027,6 @@ elif [[ -n "$(profile_path gemini-pro '.router.pass1')" ]]; then
   else
     _gp_small="$(profile_path gemini-pro '.router.small_diff_lines')"
     case "$_gp_small" in ''|*[!0-9]*) _gp_small=0 ;; esac
-    # A failed `git diff` must read as "size unknown" (-> router.pass1), not as
-    # 0 lines (-> pass1_small): `| wc -l` would print 0 and hide the failure.
-    # (gemini-pro, #196 pass 3.)
-    # ps_args: on a --paths round, size the diff the seat is sent, not the
-    # whole branch.
-    if _gp_d="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null)"; then
-      gemini_pro_diff_lines="$(printf '%s' "$_gp_d" | wc -l | tr -d ' ')"
-      [[ -n "$_gp_d" ]] && gemini_pro_diff_lines=$(( gemini_pro_diff_lines + 1 ))
-    else
-      gemini_pro_diff_lines=""
-    fi
-    unset _gp_d
-    case "$gemini_pro_diff_lines" in ''|*[!0-9]*) gemini_pro_diff_lines="" ;; esac
     if [[ -n "$gemini_pro_diff_lines" ]] && (( gemini_pro_diff_lines < _gp_small )); then
       gemini_pro_route="$(profile_path gemini-pro '.router.pass1_small')"
       gemini_pro_route_reason="pass1_small(lines=$gemini_pro_diff_lines<$_gp_small)"
@@ -1060,9 +1065,9 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
     done
     if [[ -n "$_gp_tb" ]] && mkdir -p "$(dirname "$_gp_cache")" 2>/dev/null; then
       if "$_gp_tb" -k 5 15 agy models >"$_gp_cache.tmp.$$" 2>/dev/null && [[ -s "$_gp_cache.tmp.$$" ]]; then
-        mv "$_gp_cache.tmp.$$" "$_gp_cache"; rm -f "$_gp_cache.probe_failed"
+        mv "$_gp_cache.tmp.$$" "$_gp_cache"; rm -f "$_gp_cache.probe_failed" 2>/dev/null || true
       else
-        rm -f "$_gp_cache.tmp.$$"; : >"$_gp_cache.probe_failed"
+        rm -f "$_gp_cache.tmp.$$"; { : >"$_gp_cache.probe_failed"; } 2>/dev/null || true
       fi
     fi
   fi
