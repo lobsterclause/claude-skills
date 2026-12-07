@@ -40,7 +40,8 @@ Binary: `agy` (Google Antigravity CLI). Verify with `agy --version`. Install: `c
 >
 > | Route | `--model` display name |
 > |---|---|
-> | `hydrogen:xhigh` (pass 1, any diff size) | `Gemini 4 Hydrogen (XHigh)` |
+> | `neon:xhigh` (pass 1, diff of 80+ lines; trial to 2026-12-21) | `Gemini 4 Neon (XHigh)` |
+> | `hydrogen:xhigh` (pass 1, smaller diff) | `Gemini 4 Hydrogen (XHigh)` |
 > | `hydrogen:high` (pass 2) | `Gemini 4 Hydrogen (High)` |
 > | `hydrogen:medium` (pass 3+, the floor) | `Gemini 4 Hydrogen (Medium)` |
 >

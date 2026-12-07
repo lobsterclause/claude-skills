@@ -227,7 +227,10 @@ assert_eq "any one routed model listed (slug shape) -> true" \
 echo "── live profile shape (the table, pinned) ──"
 P="$SKILL/references/reviewer_profiles.json"
 assert_eq "router.small_diff_lines" "$(jq '.["gemini-pro"].router.small_diff_lines' "$P")" "80"
-assert_eq "router.pass1"       "$(jq -r '.["gemini-pro"].router.pass1' "$P")"       "hydrogen:xhigh"
+assert_eq "router.pass1 (Neon trial to the 2026-12-21 review)" "$(jq -r '.["gemini-pro"].router.pass1' "$P")" "neon:xhigh"
+assert_eq "the Neon trial is recorded in the notes" \
+  "$(jq -r '.["gemini-pro"].notes | contains("NEON TRIAL 2026-12-07")' "$P")" "true"
+assert_eq "or_fallback.model follows .model" "$(jq -r '.["gemini-pro"].or_fallback.model' "$P")" "google/gemini-4-neon"
 assert_eq "no argon route left (agy stopped listing it 2026-12-04)" \
   "$(jq -r '.["gemini-pro"] | [.model, (.routes|keys[]), .router.pass1] | map(test("(?i)argon")) | any' "$P")" "false"
 assert_eq "router.pass1_small" "$(jq -r '.["gemini-pro"].router.pass1_small' "$P")" "hydrogen:xhigh"

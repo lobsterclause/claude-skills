@@ -957,7 +957,7 @@ codex_pass="${_pc:-1}"
 # scripts/measure_gemini_route.sh --if-due raises a banner when the review date
 # in `router.review_due` passes.
 #
-#   pass 1, diff >= router.small_diff_lines   router.pass1        (argon:high)
+#   pass 1, diff >= router.small_diff_lines   router.pass1        (neon:xhigh, trial)
 #   pass 1, diff <  router.small_diff_lines   router.pass1_small  (hydrogen:xhigh)
 #   pass 1, size unknown                      router.pass1
 #   pass 2                                    router.pass2        (hydrogen:high)
@@ -967,11 +967,12 @@ codex_pass="${_pc:-1}"
 # measured says a confirmation pass at `low` still catches regressions, and a
 # re-pass that silently stops looking is worse than an expensive one.
 #
-# WHY Argon takes the big first look: OpenRouter's catalog describes Argon as
-# Google's "flagship reasoning model" and Hydrogen as the "high-efficiency
-# workhorse ... lower cost and latency", with Argon at ~1.33x Hydrogen's price.
-# So the deepest first look goes to Argon (its top level is High — it has no
-# XHigh), and Hydrogen takes the cheaper confirmation passes and tiny diffs.
+# WHY Neon takes the big first look, for now: Argon took it until agy stopped
+# listing it (2026-12-04, #251), then Hydrogen. Gemini 4 Neon, listed
+# 2026-11-18 and described as a fast, mid-priced model built for coding and
+# agentic work, is on trial at XHigh until the 2026-12-21 review (#253). The
+# other passes stay on Hydrogen, so measure_gemini_route.sh can compare
+# neon:xhigh with hydrogen:xhigh on ok runs.
 #
 # WHY the level rides in the --model display name and NEVER in agy's --effort:
 # probed 2026-11-14 on agy 1.5.9, `--model "Gemini 4 Hydrogen (Low)" --effort
