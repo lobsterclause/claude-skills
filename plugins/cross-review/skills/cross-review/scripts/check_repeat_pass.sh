@@ -113,12 +113,33 @@ done
 # fingerprints use): remote:<host>/<owner>/<repo> when there is an origin, else
 # path:<resolved main worktree>, so two repos that share a directory name never
 # share a key. Outside a repository the old basename fallback stays.
+#
+# Read NUL-delimited so a path with a newline is taken whole. An origin that is
+# a LOCAL path (../upstream.git, /srv/x.git, file://...) names a different
+# repository for each checkout that resolves it, so it is not an identity: use
+# the path namespace for those. A main worktree that exists but cannot be
+# entered would collapse to the bare "path:" key, so it falls back instead.
+# (#260 pass 2.)
 if [[ -z "$project" ]]; then
-  _main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
-  if [[ -n "$_main" && -d "$_main" ]]; then
+  _main=""
+  IFS= read -r -d '' _main < <(git worktree list --porcelain -z 2>/dev/null) || true
+  _main="${_main#worktree }"
+  if [[ -n "$_main" && -d "$_main" && -x "$_main" ]]; then
     # shellcheck source=lib_project_namespace.sh
-    . "$(cd "$(dirname "$0")" && pwd)/lib_project_namespace.sh"
-    project="$(derive_project "$_main")"
+    . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/lib_project_namespace.sh"
+    _origin="$(git -C "$_main" remote get-url origin 2>/dev/null || true)"
+    case "$_origin" in
+      /*|.*|~*|file://*) _origin_local=1 ;;
+      *://*|*:*) _origin_local=0 ;;
+      *) _origin_local=1 ;;
+    esac
+    if [[ -n "$_origin" && "$_origin_local" == 1 ]]; then
+      project="path:$(CDPATH='' cd -- "$_main" && pwd -P)"
+    else
+      project="$(derive_project "$_main")"
+    fi
+    [[ "$project" == "path:" ]] && project=""
+    unset _origin _origin_local
   fi
   [[ -z "$project" ]] && project="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
   unset _main
@@ -162,7 +183,7 @@ if [[ -z "$project" || -z "$branch" || -z "$head_sha" ]]; then
   exit 0
 fi
 
-skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+skill_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 [[ -z "$state_dir" ]] && state_dir="${CROSS_REVIEW_STATE_DIR:-$skill_dir/state}/last_base"
 
 # Flatten the key: a branch name legitimately contains '/', which would

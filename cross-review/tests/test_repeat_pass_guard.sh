@@ -512,7 +512,7 @@ STUB
     local wt="$1" argv_out="$2"; shift 2
     (cd "$wt" && HOME="$FAKE_HOME" NVM_DIR="$TMP/no-nvm" \
       CROSS_REVIEW_STATE_DIR="$TMP/wt_state" CODEX_ARGV_OUT="$argv_out" PATH="$BIN:/opt/homebrew/bin:/usr/bin:/bin" \
-      timeout 120 bash "$RR" --out "$(mktemp -d)" --reviewers codex --timeout-codex 30 --subject-id pr-888 "$@") >/dev/null 2>&1
+      timeout 120 bash "$RR" --out "$(mktemp -d "$TMP/wt_out.XXXXXX")" --reviewers codex --timeout-codex 30 --subject-id pr-888 "$@") >/dev/null 2>&1
   }
   wt_run "$WT1" "$TMP/wargv1" --base "$DB"
   wt_run "$WT2" "$TMP/wargv2" --base "$WH1" --prev-severity High
@@ -530,7 +530,7 @@ STUB
 
   # keyfile <dir> [env...]: the record file the guard writes from <dir>, no --project.
   keyfile() {
-    local d="$1" sd; shift; sd="$(mktemp -d)"
+    local d="$1" sd; shift; sd="$(mktemp -d "$TMP/kf.XXXXXX")"
     (cd "$d" && env "$@" bash "$GUARD" --state-dir "$sd" --branch b --base-sha a --head-sha h1 --record) >/dev/null 2>&1
     ls "$sd"
   }
@@ -546,15 +546,31 @@ STUB
   (git clone -q "$TMP/orga/api" "$TMP/elsewhere" && cd "$TMP/elsewhere" && git remote set-url origin https://github.com/org-a/api.git) >/dev/null 2>&1
   [[ "$(keyfile "$TMP/elsewhere")" == "$ka" ]] && ok "two clones of one origin share a key" || bad "clones of one origin differ"
   # A bare repo's linked worktrees share one key (gemini-pro, #260 pass 1).
-  (git clone -q --bare "$TMP/orga/api" "$TMP/bare.git" && git -C "$TMP/bare.git" worktree add -q --detach "$TMP/cr-bare-1" && git -C "$TMP/bare.git" worktree add -q --detach "$TMP/cr-bare-2") >/dev/null 2>&1
+  # No origin on these fixtures, so they exercise the path branch, not remote: (gemini-pro, #260 pass 2).
+  (git clone -q --bare "$TMP/orga/api" "$TMP/bare.git" && git -C "$TMP/bare.git" remote remove origin && git -C "$TMP/bare.git" worktree add -q --detach "$TMP/cr-bare-1" && git -C "$TMP/bare.git" worktree add -q --detach "$TMP/cr-bare-2") >/dev/null 2>&1
   kb1="$(keyfile "$TMP/cr-bare-1")"; kb2="$(keyfile "$TMP/cr-bare-2")"
   [[ -n "$kb1" && "$kb1" == "$kb2" && "$kb1" != *cr-bare* ]] && ok "a bare repo's worktrees share one key" || bad "bare worktrees: '$kb1' vs '$kb2'"
+  (git clone -q --bare "$TMP/orga/api" "$TMP/bare2.git" && git -C "$TMP/bare2.git" remote remove origin && git -C "$TMP/bare2.git" worktree add -q --detach "$TMP/cr-bare-1b") >/dev/null 2>&1
+  kb3="$(keyfile "$TMP/cr-bare-1b")"
+  [[ -n "$kb3" && "$kb3" != "$kb1" ]] && ok "two no-remote bare repos get different keys" || bad "no-remote bare repos collide: $kb3"
   # --separate-git-dir: the checkout and its linked worktrees share one key.
-  (mkdir -p "$TMP/meta" && git clone -q --separate-git-dir "$TMP/meta/.git" "$TMP/orga/api" "$TMP/sep" && git -C "$TMP/sep" worktree add -q --detach "$TMP/cr-sep-1") >/dev/null 2>&1
+  (mkdir -p "$TMP/meta" && git clone -q --separate-git-dir "$TMP/meta/.git" "$TMP/orga/api" "$TMP/sep" && git -C "$TMP/sep" remote remove origin && git -C "$TMP/sep" worktree add -q --detach "$TMP/cr-sep-1") >/dev/null 2>&1
   ks0="$(keyfile "$TMP/sep")"; ks1="$(keyfile "$TMP/cr-sep-1")"
-  [[ -n "$ks0" && "$ks0" == "$ks1" ]] && ok "a --separate-git-dir checkout and its worktree share one key" || bad "separate git dir: '$ks0' vs '$ks1'"
+  [[ -n "$ks0" && "$ks0" == "$ks1" && "$ks0" != "$(keyfile "$TMP/orga/api")" ]] && ok "a --separate-git-dir checkout and its worktree share one key" || bad "separate git dir: '$ks0' vs '$ks1'"
+  # A relative local origin names a different repo per checkout, so it is not an identity (codex, #260 pass 2).
+  mkrepo "$TMP/x1/repo"; mkrepo "$TMP/x2/repo"
+  (cd "$TMP/x1/repo" && git remote add origin ../upstream.git; cd "$TMP/x2/repo" && git remote add origin ../upstream.git) >/dev/null 2>&1
+  kx1="$(keyfile "$TMP/x1/repo")"; kx2="$(keyfile "$TMP/x2/repo")"
+  [[ -n "$kx1" && "$kx1" != "$kx2" ]] && ok "repos with the same relative local origin get different keys" || bad "relative local origins collide: $kx1"
   # CDPATH pointing at another checkout does not change the key (codex, #260 pass 1).
   [[ "$(keyfile "$TMP/orga/api" CDPATH="$TMP/orgb/api")" == "$(keyfile "$TMP/orga/api")" ]] && ok "CDPATH does not redirect the key" || bad "CDPATH changed the key"
+  # The guard run by a RELATIVE path while CDPATH holds a decoy scripts/ dir still
+  # finds its own library (codex + gemini-pro, #260 pass 2).
+  mkrepo "$TMP/orgc/tool"; mkdir -p "$TMP/orgc/tool/scripts" "$TMP/decoy/scripts"
+  cp "$GUARD" "$(dirname "$GUARD")/lib_project_namespace.sh" "$TMP/orgc/tool/scripts/"
+  krel() { local sd; sd="$(mktemp -d "$TMP/kr.XXXXXX")"; (cd "$TMP/orgc/tool" && env "$@" bash scripts/check_repeat_pass.sh --state-dir "$sd" --branch b --base-sha a --head-sha h1 --record) >/dev/null 2>&1; ls "$sd"; }
+  kr0="$(krel)"; kr1="$(krel CDPATH="$TMP/decoy")"
+  [[ -n "$kr0" && "$kr0" == "$kr1" ]] && ok "a relative-path guard ignores a CDPATH decoy" || bad "relative guard under CDPATH: '$kr0' vs '$kr1'"
 
   # An explicit flag outranks the derivation, in both directions.
   effort_run "$TMP/eff_state2" "$TMP/argv3" --codex-effort low
