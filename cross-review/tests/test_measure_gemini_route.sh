@@ -30,8 +30,12 @@ for i in $(seq 1 20); do
 done
 for i in 1 2 3 4; do row "2026-11-27T00:00:0${i}Z" FIXES_APPLIED hydrogen:xhigh "pass1(lines=$i)" timed_out 900 0; done
 for i in $(seq 10 34); do row "2026-11-28T00:00:${i}Z" CLEAN hydrogen:xhigh "pass1(lines=$i)" quota 4 0; done
+# One failed lap, so "other" (5) differs from timed_out (4).
+row "2026-11-27T00:00:09Z" FIXES_APPLIED hydrogen:xhigh "pass1(lines=9)" failed 30 0
 # 3 thin hydrogen:medium runs and one pre-router (no route) run, plus a row before --since.
 for i in 1 2 3; do row "2026-11-25T00:00:0${i}Z" CLEAN hydrogen:medium "pass3_plus(pass=3)" ok 40 0; done
+# An ok run with no findings_total is missing telemetry, not zero findings.
+row "2026-11-25T00:00:04Z" CLEAN hydrogen:medium "pass3_plus(pass=3)" ok 40 null
 row "2026-11-26T00:00:00Z" CLEAN - "" ok 10 1
 # A route that only ever hit quota has no ok runs to measure.
 for i in 1 2; do row "2026-11-29T00:00:0${i}Z" CLEAN hydrogen:low "override" quota 4 0; done
@@ -40,12 +44,26 @@ printf 'not json at all\n' >>"$RL"
 
 OUT="$(bash "$M" --runlog "$RL" --since 2026-11-01 2>&1)"; rc=$?
 [[ $rc -eq 0 ]] && ok "exits 0 on a readable runlog" || bad "rc=$rc"
-grep -Eq 'hydrogen:xhigh +\| +49 \| +20 +\| +25 \| +4 \| +8% \| +100 \| +2 \| +25%' <<<"$OUT" && ok "hydrogen:xhigh row: 49 laps = 20 ok + 25 quota + 4 other, 8% timed out; median, findings/run and CLEAN% over ok runs only" || bad "hydrogen:xhigh row wrong: $OUT"
-grep -Eq 'hydrogen:medium +\| +3 \| +3\*' <<<"$OUT" && ok "a thin cell is starred" || bad "no star on the thin cell"
-grep -q "routed laps: 54 .* 1" <<<"$OUT" && ok "unrouted rows are counted apart, pre---since rows excluded" || bad "routed/unrouted counts: $OUT"
+grep -Eq 'hydrogen:xhigh +\| +50 \| +20 +\| +25 \| +5 \| +8% \| +100 \| +2 \(20\) \| +25%' <<<"$OUT" && ok "hydrogen:xhigh row: 50 laps = 20 ok + 25 quota + 5 other, 8% timed out; median, findings/run and CLEAN% over ok runs only" || bad "hydrogen:xhigh row wrong: $OUT"
+grep -Eq 'hydrogen:medium +\| +4 \| +4\*' <<<"$OUT" && ok "a thin cell is starred" || bad "no star on the thin cell"
+grep -Eq 'hydrogen:medium .*\| +0 \(3\) \|' <<<"$OUT" && ok "findings/run skips ok runs with no findings_total and shows the sample" || bad "unrecorded findings counted: $OUT"
+grep -q "NOT ENOUGH DATA" <<<"$OUT" && bad "footer warns with 24 ok runs" || ok "no data warning with 20+ ok runs"
+grep -q "routed laps: 56 .* 1" <<<"$OUT" && ok "unrouted rows are counted apart, pre---since rows excluded" || bad "routed/unrouted counts: $OUT"
 grep -Eq 'hydrogen:low +\| +2 \| +0\* \| +2 \| +0 \| +0% \| +- \| +- \| +-' <<<"$OUT" && ok "a route with no ok runs prints - for what it cannot measure" || bad "quota-only route row wrong: $OUT"
 grep -q "unparseable" <<<"$OUT" && ok "a torn row is reported, not fatal" || bad "torn row not reported"
 grep -q "pass1" <<<"$OUT" && ok "groups by the rule that fired" || bad "no rule grouping"
+
+# Counts of 1,000+ keep every digit.
+BIG="$TMP/big.jsonl"; : >"$BIG"
+for i in $(seq 1 1000); do printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:high","status":"ok","duration_s":5,"findings_total":1}}}\n' >>"$BIG"; done
+grep -Eq 'hydrogen:high +\| +1000 \| +1000 ' <<<"$(bash "$M" --runlog "$BIG" --since 2026-11-01 2>&1)" && ok "1000 ok runs print as 1000, not 000" || bad "wide count truncated"
+# Mostly quota walls: 25 routed laps but only 5 ok runs is still not enough data.
+QL="$TMP/quota.jsonl"; : >"$QL"
+for i in $(seq 1 5); do printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:xhigh","status":"ok","duration_s":5,"findings_total":1}}}\n' >>"$QL"; done
+for i in $(seq 1 20); do printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:xhigh","status":"quota","duration_s":4,"findings_total":0}}}\n' >>"$QL"; done
+grep -q "NOT ENOUGH DATA" <<<"$(bash "$M" --runlog "$QL" --since 2026-11-01 2>&1)" && ok "quota laps do not count toward enough data" || bad "footer counted quota laps"
+H="$(bash "$M" --help)"
+grep -q -- '--if-due' <<<"$H" && grep -q '^# Exit:' <<<"$H" && ok "--help shows usage and exit codes" || bad "--help cut short"
 
 echo "── --if-due ──"
 OUT="$(CROSS_REVIEW_ROUTE_REVIEW_DUE=2099-01-01 bash "$M" --runlog "$RL" --if-due 2>&1)"; rc=$?

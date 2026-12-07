@@ -16,7 +16,8 @@
 # Argon was retired on 2026-12-04 (#251); every route now is Hydrogen at some
 # level, and old runlog rows still show argon:high.
 #
-# median_s, findings/run and CLEAN% are over ok runs only. A quota wall ends a
+# median_s, findings/run and CLEAN% are over ok runs only (findings/run over
+# the ok runs that recorded a findings_total, with that count beside it). A quota wall ends a
 # lap in about 4 s having reviewed nothing; counted in, 196 such laps made
 # argon:high read as a 4-second route with 0.13 findings/run (#253). Quota and
 # other non-ok laps get their own columns instead.
@@ -74,7 +75,7 @@ while [[ $# -gt 0 ]]; do
     --since)  [[ $# -ge 2 ]] || { echo "--since needs a date" >&2; exit 2; }; since="$2"; shift 2 ;;
     --runlog) [[ $# -ge 2 ]] || { echo "--runlog needs a path" >&2; exit 2; }; runlog="$2"; shift 2 ;;
     --if-due) if_due=1; shift ;;
-    -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -120,7 +121,7 @@ jq -rs --arg since "$since" '
   | ($all | map(select(.g.route != null)))                               as $routed
   | ($all | length - ($routed | length))                                 as $unrouted
   | ($routed | map(.g.route) | unique)                                   as $routes
-  | def pad($w): tostring | (" " * $w) + . | .[-$w:];
+  | def pad($w): tostring | if length >= $w then . else (" " * ($w - length)) + . end;
     "gemini-pro router — runs since \($since)",
     "",
     "  routed laps: \($routed | length)      without a route (pre-router, skipped, fallback): \($unrouted)",
@@ -136,26 +137,29 @@ jq -rs --arg since "$since" '
       | ($laps | map(select(.g.status == "ok"))) as $ok
       | ($ok | length) as $k
       | ($laps | map(select(.g.status == "quota")) | length) as $q
+      | ($ok | map(select(.g.findings_total != null))) as $scored
+      | ($scored | length) as $ks
       | ($laps | map(select(.g.status == "timed_out" or .g.timed_out == true)) | length) as $to
-      | "  \($r | . + "                 " | .[0:16]) | \($n | pad(4)) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \($q | pad(5)) | \($n - $k - $q | pad(5)) | \("\($to * 100 / $n | floor)%" | pad(9)) | \(if $k == 0 then "-" else med($ok | map(.g.duration_s // 0)) end | pad(8)) | \(if $k == 0 then "-" else (($ok | map(.g.findings_total // 0) | add) * 100 / $k | floor) / 100 end | pad(12)) | \(if $k == 0 then "-" else "\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" end | pad(6))"),
+      | "  \($r | . + "                 " | .[0:16]) | \($n | pad(4)) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \($q | pad(5)) | \($n - $k - $q | pad(5)) | \("\($to * 100 / $n | floor)%" | pad(9)) | \(if $k == 0 then "-" else med($ok | map(.g.duration_s // 0)) end | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))" end | pad(12)) | \(if $k == 0 then "-" else "\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" end | pad(6))"),
     "",
     "  by rule that fired (route_reason, pass number stripped):",
     ($routed | group_by(.g.route_reason // "?" | sub("\\([^)]*\\)"; "")) | .[]
       | "    \(.[0].g.route_reason // "?" | sub("\\([^)]*\\)"; "") | . + "                    " | .[0:20]) \(length) run(s)"),
     "",
     "  laps         every routed gemini-pro lap: ok + quota + other (failed, timed_out,",
-    "               permission_denied, fallback). A quota lap ends in seconds having",
+    "               permission_denied, empty, degenerate, no_verdict). A quota lap ends in seconds having",
     "               reviewed nothing, so it is counted here and kept out of the next three.",
     "  timed_out    share of laps that hit their timeout budget. If a route times out",
     "               on big diffs, add a route_timeout_s entry or demote it.",
     "  median_s     wall time of ok runs; also moves with diff size, so hold pass fixed.",
-    "  findings/run over ok runs. PROXY for review quality. Routes see different work",
+    "  findings/run over ok runs that recorded a count (that count in brackets); a run",
+    "               with no findings_total is missing telemetry, not zero findings. PROXY for review quality. Routes see different work",
     "               (pass, diff size), so do not rank them head to head; look at each over time.",
     "  CLEAN%       share of ok runs whose round verdict was CLEAN.",
     "  *            fewer than 20 ok runs — noise, not a signal.",
     "",
-    (if ($routed | length) < 20
-     then "  NOT ENOUGH DATA YET — fewer than 20 routed runs in total. Re-run later."
+    (if ($routed | map(select(.g.status == "ok")) | length) < 20
+     then "  NOT ENOUGH DATA YET — fewer than 20 ok runs in total. Re-run later."
      else "  Observational, not an experiment: the router assigns routes by pass and\n  diff size, so the groups differ in more than the model."
      end)
 '
