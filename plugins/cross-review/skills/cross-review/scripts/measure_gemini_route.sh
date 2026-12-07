@@ -118,22 +118,25 @@ jq -rs --arg since "$since" --argjson big "$BIG_LINES" '
   (map(select(.__unparseable == true)) | length) as $unparseable
   | map(select(.__unparseable != true))
   |
-  # Pass-1 diff size: the recorded pass_context/diff_lines when present, else
-  # parsed from either pass-1 reason (pass1(lines=N), pass1_small(lines=N<M)),
-  # so lowering small_diff_lines does not drop old pass1_small runs. null when
-  # the run was not a pass 1 or its size is unknown.
+  # Pass-1 diff size, or null when the run was not a pass 1 or its size is
+  # unknown. The pass is the round number append_runlog.sh records (top-level
+  # `pass`); gemini-pro.pass_context defaults to 1 when repeat-pass state is
+  # missing, so it is only the fallback (#256). The size is gemini-pro.diff_lines
+  # (patch lines, recorded for routed and pinned pass-1 runs alike), else parsed
+  # from either pass-1 reason, pass1(lines=N) or pass1_small(lines=N<M), so a
+  # lower small_diff_lines still takes in old pass1_small runs. The round
+  # diff_size.lines is not used: older rows count it in other units.
   def p1lines:
-    # .d is diff_size.lines of the whole round, which pinned routes also record.
-    (.g.diff_lines // .d) as $l
-    | if (.g.pass_context != null and $l != null)
-    then (if .g.pass_context == 1 then ($l | tonumber? // null) else null end)
-    else ((.g.route_reason // "") | (capture("^pass1(_small)?\\(lines=(?<n>[0-9]+)") | .n | tonumber)? // null)
-    end;
+    ((.pass // .g.pass_context) | tonumber? // null) as $p
+    | if $p != null and $p != 1 then null
+      elif .g.diff_lines != null then (.g.diff_lines | tonumber? // null)
+      else ((.g.route_reason // "") | (capture("^pass1(_small)?\\(lines=(?<n>[0-9]+)") | .n | tonumber)? // null)
+      end;
   def med($xs): ($xs | sort) as $s
     | if ($s | length) == 0 then null else $s[(($s | length) / 2 | floor)] end;
 
   map(select(.reviewers["gemini-pro"] != null and .ts != null and .ts >= $since)
-      | {ts, verdict, g: .reviewers["gemini-pro"], d: (.diff_size.lines // null)})                      as $all
+      | {ts, verdict, pass, g: .reviewers["gemini-pro"]})                      as $all
   | ($all | map(select(.g.route != null)))                               as $routed
   | ($all | length - ($routed | length))                                 as $unrouted
   | ($routed | map(.g.route) | unique)                                   as $routes

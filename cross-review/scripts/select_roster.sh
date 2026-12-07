@@ -204,7 +204,8 @@ if command -v agy >/dev/null 2>&1; then
       # hung for minutes) — escalate to SIGKILL 5s after TERM.
       # A failure leaves a marker so run_reviewers.sh does not repeat the
       # probe straight away (#255 pass 3).
-      if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null; then
+      # Empty output is a failed probe too (#256), as in run_reviewers.sh.
+      if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null && [[ -s "$models_tmp" ]]; then
         mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed"
       else
         rm -f "$models_tmp"; : >"$models_cache.probe_failed"

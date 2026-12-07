@@ -23,6 +23,7 @@ if [ "$1" = "models" ]; then
   # run_reviewers.sh probes this on a cold cache: list every fixture route
   # unless a case sets AGY_MODELS_OUT to a narrower list.
   if [ -n "${AGY_MODELS_FAIL:-}" ]; then exit 1; fi
+  if [ -n "${AGY_MODELS_EMPTY:-}" ]; then exit 0; fi
   if [ -n "${AGY_MODELS_OUT:-}" ]; then printf "$AGY_MODELS_OUT"; exit 0; fi
   for l in Low Medium High XHigh; do for m in Argon Hydrogen Neon; do printf "x\tGemini 4 %s (%s)\n" "$m" "$l"; done; done; exit 0; fi
 for a in "$@"; do printf '%s\n' "$a"; done >"$AGY_ARGV"
@@ -135,6 +136,12 @@ prior_passes "$T/big" both 2
 CROSS_REVIEW_CODEX_EFFORT=low run "$T/big" both --allow-full-rereview --gemini-pro-route argon:high
 assert_eq "gemini-pro meta carries pass 3 under an override" "$(field pass_context)" "3"
 
+echo "── a pinned pass 1 records its diff size in the routed unit (#256) ──"
+run "$T/big" pinp1 --gemini-pro-route hydrogen:xhigh
+[[ "$(field diff_lines)" =~ ^[0-9]+$ ]] && ok "pinned pass 1 records diff_lines" || bad "pinned diff_lines: $(field diff_lines)"
+run "$T/big" autop1
+assert_eq "pinned and routed pass 1 record the same diff_lines" "$(META="$T/out-pinp1/gemini-pro.meta.json" field diff_lines)" "$(field diff_lines)"
+
 echo "── bad override fails closed ──"
 # The last value is a jq-injection attempt: interpolated into the filter it
 # would have returned "Gemini 4 Hydrogen (Low)" and been accepted as a route.
@@ -244,6 +251,12 @@ assert_eq "detect_reviewers reports gemini-pro from the routed models" \
   "$(bash "$S/detect_reviewers.sh" 2>/dev/null | jq '."gemini-pro"')" "true"
 sel="$(bash "$S/select_roster.sh" 2>/dev/null)"
 case ",$sel," in *,antigravity,*) bad "select_roster drew antigravity: $sel" ;; *) ok "select_roster never draws antigravity" ;; esac
+# An empty `agy models` reply is a failed probe in the selector too (#256):
+# no zero-byte cache, and the cooldown marker is left for dispatch to honour.
+EC="$T/empty-cache/agy_models.txt"
+AGY_MODELS_EMPTY=1 CROSS_REVIEW_ALLOW_MISSING_BASELINE=1 CROSS_REVIEW_AGY_MODELS_CACHE="$EC" bash "$S/select_roster.sh" >/dev/null 2>&1
+[[ ! -e "$EC" ]] && ok "select_roster: empty probe publishes no cache" || bad "select_roster published an empty cache"
+[[ -f "$EC.probe_failed" ]] && ok "select_roster: empty probe leaves the cooldown marker" || bad "no probe_failed marker after an empty probe"
 
 echo "── availability follows the routed models ──"
 # Only a Flash model listed -> no Argon/Hydrogen -> gemini-pro unavailable.

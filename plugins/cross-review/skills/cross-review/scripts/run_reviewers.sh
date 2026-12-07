@@ -988,6 +988,23 @@ gemini_pro_diff_lines=""
 gemini_pro_pass="${_pc:-1}"
 case "$gemini_pro_pass" in ''|*[!0-9]*) gemini_pro_pass=1 ;; esac
 (( gemini_pro_pass < 1 )) && gemini_pro_pass=1
+# Pass-1 diff size, measured the same way whether the route is pinned or
+# routed, so measure_gemini_route.sh can band both in one unit (#256).
+# A failed `git diff` must read as "size unknown" (-> router.pass1), not as
+# 0 lines (-> pass1_small): `| wc -l` would print 0 and hide the failure.
+# (gemini-pro, #196 pass 3.)
+# ps_args: on a --paths round, size the diff the seat is sent, not the
+# whole branch.
+if (( gemini_pro_pass == 1 )); then
+  if _gp_d="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null)"; then
+    gemini_pro_diff_lines="$(printf '%s' "$_gp_d" | wc -l | tr -d ' ')"
+    [[ -n "$_gp_d" ]] && gemini_pro_diff_lines=$(( gemini_pro_diff_lines + 1 ))
+  else
+    gemini_pro_diff_lines=""
+  fi
+  unset _gp_d
+  case "$gemini_pro_diff_lines" in ''|*[!0-9]*) gemini_pro_diff_lines="" ;; esac
+fi
 if [[ -n "$gemini_pro_route" ]]; then
   gemini_pro_route="$(printf '%s' "$gemini_pro_route" | tr '[:upper:]' '[:lower:]')"
   if [[ -n "$(profile_map_get gemini-pro routes "$gemini_pro_route")" ]]; then
@@ -1009,19 +1026,6 @@ elif [[ -n "$(profile_path gemini-pro '.router.pass1')" ]]; then
   else
     _gp_small="$(profile_path gemini-pro '.router.small_diff_lines')"
     case "$_gp_small" in ''|*[!0-9]*) _gp_small=0 ;; esac
-    # A failed `git diff` must read as "size unknown" (-> router.pass1), not as
-    # 0 lines (-> pass1_small): `| wc -l` would print 0 and hide the failure.
-    # (gemini-pro, #196 pass 3.)
-    # ps_args: on a --paths round, size the diff the seat is sent, not the
-    # whole branch.
-    if _gp_d="$(git diff "$base"...HEAD ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null)"; then
-      gemini_pro_diff_lines="$(printf '%s' "$_gp_d" | wc -l | tr -d ' ')"
-      [[ -n "$_gp_d" ]] && gemini_pro_diff_lines=$(( gemini_pro_diff_lines + 1 ))
-    else
-      gemini_pro_diff_lines=""
-    fi
-    unset _gp_d
-    case "$gemini_pro_diff_lines" in ''|*[!0-9]*) gemini_pro_diff_lines="" ;; esac
     if [[ -n "$gemini_pro_diff_lines" ]] && (( gemini_pro_diff_lines < _gp_small )); then
       gemini_pro_route="$(profile_path gemini-pro '.router.pass1_small')"
       gemini_pro_route_reason="pass1_small(lines=$gemini_pro_diff_lines<$_gp_small)"
