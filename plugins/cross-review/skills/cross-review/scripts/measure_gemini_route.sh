@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# measure_gemini_route.sh — is the gemini-pro ROUTER (Argon vs Hydrogen, and the
-# level) picking sensibly? Compares routes from the runlog.
+# measure_gemini_route.sh — is the gemini-pro ROUTER (model and level by pass and
+# diff size) picking sensibly? Compares routes from the runlog.
 #
 # WHY THIS EXISTS
 #
@@ -12,6 +12,14 @@
 # back in two weeks" kept in someone's head is not a mechanism. Same idea as
 # measure_codex_effort.sh: re-runnable, reads the rows rounds already write, and
 # prints the same comparison every time.
+#
+# Argon was retired on 2026-12-04 (#251); every route now is Hydrogen at some
+# level, and old runlog rows still show argon:high.
+#
+# median_s, findings/run and CLEAN% are over ok runs only. A quota wall ends a
+# lap in about 4 s having reviewed nothing; counted in, 196 such laps made
+# argon:high read as a 4-second route with 0.13 findings/run (#253). Quota and
+# other non-ok laps get their own columns instead.
 #
 # WHAT IT READS
 #
@@ -86,8 +94,8 @@ fi
 if [[ "$if_due" == 1 ]]; then
   cat <<BANNER
 ─────────────────────────────────────────────────────────────────────────────
- REVIEW DUE: the gemini-pro model/effort router (Argon vs Hydrogen, level by
- pass and diff size) went live $ROUTER_LIVE on a guess, and is now past
+ REVIEW DUE: the gemini-pro model/effort router (model and level by pass
+ and diff size) went live $ROUTER_LIVE on a guess, and is now past
  $REVIEW_DUE. The table below is the check. Decide one of: keep the table,
  change a route in reviewer_profiles.json (gemini-pro.router), or add a
  route_timeout_s — then move router.review_due so this stops asking.
@@ -112,32 +120,39 @@ jq -rs --arg since "$since" '
   | ($all | map(select(.g.route != null)))                               as $routed
   | ($all | length - ($routed | length))                                 as $unrouted
   | ($routed | map(.g.route) | unique)                                   as $routes
-  | "gemini-pro router — runs since \($since)",
+  | def pad($w): tostring | (" " * $w) + . | .[-$w:];
+    "gemini-pro router — runs since \($since)",
     "",
-    "  routed runs: \($routed | length)      without a route (pre-router, skipped, fallback): \($unrouted)",
+    "  routed laps: \($routed | length)      without a route (pre-router, skipped, fallback): \($unrouted)",
     (if $unparseable > 0
      then "  skipped \($unparseable) unparseable runlog row(s) — torn or partial appends."
      else empty end),
     "",
-    "  route            |    n  | timed_out | median_s | findings/run | CLEAN%",
-    "  -----------------+-------+-----------+----------+--------------+-------",
+    "  route            | laps |  ok  | quota | other | timed_out | median_s | findings/run | CLEAN%",
+    "  -----------------+------+------+-------+-------+-----------+----------+--------------+-------",
     ($routes[] as $r
-      | ($routed | map(select(.g.route == $r))) as $rows
-      | ($rows | length) as $n
-      | ($rows | map(select(.g.status == "timed_out" or .g.timed_out == true)) | length) as $to
-      | "  \($r | . + "                 " | .[0:16]) | \($n | tostring | "    \(.)" | .[-4:])\(if $n < 20 then "*" else " " end)| \($to * 100 / $n | floor | tostring | "         \(.)%" | .[-10:]) | \(med($rows | map(.g.duration_s // 0)) | tostring | "        \(.)" | .[-8:]) | \((($rows | map(.g.findings_total // 0) | add) * 100 / $n | floor) / 100 | tostring | "            \(.)" | .[-12:]) | \((($rows | map(select(.verdict == "CLEAN")) | length) * 100 / $n | floor) | tostring | "     \(.)%" | .[-6:])"),
+      | ($routed | map(select(.g.route == $r))) as $laps
+      | ($laps | length) as $n
+      | ($laps | map(select(.g.status == "ok"))) as $ok
+      | ($ok | length) as $k
+      | ($laps | map(select(.g.status == "quota")) | length) as $q
+      | ($laps | map(select(.g.status == "timed_out" or .g.timed_out == true)) | length) as $to
+      | "  \($r | . + "                 " | .[0:16]) | \($n | pad(4)) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \($q | pad(5)) | \($n - $k - $q | pad(5)) | \("\($to * 100 / $n | floor)%" | pad(9)) | \(if $k == 0 then "-" else med($ok | map(.g.duration_s // 0)) end | pad(8)) | \(if $k == 0 then "-" else (($ok | map(.g.findings_total // 0) | add) * 100 / $k | floor) / 100 end | pad(12)) | \(if $k == 0 then "-" else "\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" end | pad(6))"),
     "",
     "  by rule that fired (route_reason, pass number stripped):",
     ($routed | group_by(.g.route_reason // "?" | sub("\\([^)]*\\)"; "")) | .[]
       | "    \(.[0].g.route_reason // "?" | sub("\\([^)]*\\)"; "") | . + "                    " | .[0:20]) \(length) run(s)"),
     "",
-    "  timed_out    runs that hit their timeout budget. If argon:high or hydrogen:xhigh",
-    "               times out on big diffs, add a route_timeout_s entry or demote it.",
-    "  median_s     wall time; also moves with diff size, so hold pass fixed.",
-    "  findings/run PROXY for review quality. Routes see different work (pass, diff",
-    "               size), so do not rank them head to head; look at each over time.",
-    "  CLEAN%       share of rounds whose verdict was CLEAN.",
-    "  *            fewer than 20 runs — noise, not a signal.",
+    "  laps         every routed gemini-pro lap: ok + quota + other (failed, timed_out,",
+    "               permission_denied, fallback). A quota lap ends in seconds having",
+    "               reviewed nothing, so it is counted here and kept out of the next three.",
+    "  timed_out    share of laps that hit their timeout budget. If a route times out",
+    "               on big diffs, add a route_timeout_s entry or demote it.",
+    "  median_s     wall time of ok runs; also moves with diff size, so hold pass fixed.",
+    "  findings/run over ok runs. PROXY for review quality. Routes see different work",
+    "               (pass, diff size), so do not rank them head to head; look at each over time.",
+    "  CLEAN%       share of ok runs whose round verdict was CLEAN.",
+    "  *            fewer than 20 ok runs — noise, not a signal.",
     "",
     (if ($routed | length) < 20
      then "  NOT ENOUGH DATA YET — fewer than 20 routed runs in total. Re-run later."
