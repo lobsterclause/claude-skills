@@ -957,7 +957,7 @@ codex_pass="${_pc:-1}"
 # scripts/measure_gemini_route.sh --if-due raises a banner when the review date
 # in `router.review_due` passes.
 #
-#   pass 1, diff >= router.small_diff_lines   router.pass1        (argon:high)
+#   pass 1, diff >= router.small_diff_lines   router.pass1        (neon:xhigh, trial)
 #   pass 1, diff <  router.small_diff_lines   router.pass1_small  (hydrogen:xhigh)
 #   pass 1, size unknown                      router.pass1
 #   pass 2                                    router.pass2        (hydrogen:high)
@@ -967,11 +967,12 @@ codex_pass="${_pc:-1}"
 # measured says a confirmation pass at `low` still catches regressions, and a
 # re-pass that silently stops looking is worse than an expensive one.
 #
-# WHY Argon takes the big first look: OpenRouter's catalog describes Argon as
-# Google's "flagship reasoning model" and Hydrogen as the "high-efficiency
-# workhorse ... lower cost and latency", with Argon at ~1.33x Hydrogen's price.
-# So the deepest first look goes to Argon (its top level is High — it has no
-# XHigh), and Hydrogen takes the cheaper confirmation passes and tiny diffs.
+# WHY Neon takes the big first look, for now: Argon took it until agy stopped
+# listing it (2026-12-04, #251), then Hydrogen. Gemini 4 Neon, listed
+# 2026-11-18 and described as a fast, mid-priced model built for coding and
+# agentic work, is on trial at XHigh until the 2026-12-21 review (#253). The
+# other passes stay on Hydrogen, so measure_gemini_route.sh can compare
+# neon:xhigh with hydrogen:xhigh on ok runs.
 #
 # WHY the level rides in the --model display name and NEVER in agy's --effort:
 # probed 2026-11-14 on agy 1.5.9, `--model "Gemini 4 Hydrogen (Low)" --effort
@@ -994,6 +995,11 @@ if [[ -n "$gemini_pro_route" ]]; then
   else
     echo "run_reviewers: ignoring unknown --gemini-pro-route '$gemini_pro_route' (allowed: $(jq -r '.["gemini-pro"].routes // {} | keys | join(", ")' "$profile_file" 2>/dev/null))" >&2
     gemini_pro_route="" ; gemini_pro_route_reason="default(bad_override)"
+    # Stay on .model (a typo must not move the round onto the pass rule), but
+    # as the route that names it, so the availability check below still runs:
+    # otherwise an unlisted default is dispatched unchecked (#255 pass 1).
+    gemini_pro_route="$(jq -r --arg m "$(profile_path gemini-pro '.model')" \
+      '.["gemini-pro"].routes // {} | to_entries[] | select(.value == $m) | .key' "$profile_file" 2>/dev/null | head -1)"
   fi
 elif [[ -n "$(profile_path gemini-pro '.router.pass1')" ]]; then
   if (( gemini_pro_pass >= 3 )); then
@@ -1038,14 +1044,41 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
   # A cache older than the selector's 6h TTL is not authoritative (an explicit
   # --reviewers run bypasses select_roster.sh, which is what refreshes it):
   # treat it as unknown rather than rerouting off a stale list.
+  # A missing or stale cache is refreshed with the same bounded probe
+  # select_roster.sh uses (15s, SIGKILL 5s later: agy can hang for minutes
+  # on a quota wall and ignores SIGTERM), so an explicit --reviewers run does
+  # not dispatch an unlisted trial model unchecked (#255 pass 2). No timeout
+  # binary, or a failed probe: unknown, proceed as before.
+  # A probe that failed in the last 10 minutes (here or in select_roster.sh,
+  # which leaves the same marker) is not repeated: on a quota hang each try
+  # costs up to 20s before any reviewer starts (#255 pass 3).
+  if [[ ! -s "$_gp_cache" || -n "$(find "$_gp_cache" -mmin +360 2>/dev/null)" ]] && command -v agy >/dev/null 2>&1 \
+     && [[ -z "$(find "$_gp_cache.probe_failed" -mmin -10 2>/dev/null)" ]]; then
+    _gp_tb=""
+    for _gp_t in timeout gtimeout /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
+      command -v "$_gp_t" >/dev/null 2>&1 && { _gp_tb="$_gp_t"; break; }
+    done
+    if [[ -n "$_gp_tb" ]] && mkdir -p "$(dirname "$_gp_cache")" 2>/dev/null; then
+      if "$_gp_tb" -k 5 15 agy models >"$_gp_cache.tmp.$$" 2>/dev/null && [[ -s "$_gp_cache.tmp.$$" ]]; then
+        mv "$_gp_cache.tmp.$$" "$_gp_cache"; rm -f "$_gp_cache.probe_failed"
+      else
+        rm -f "$_gp_cache.tmp.$$"; : >"$_gp_cache.probe_failed"
+      fi
+    fi
+  fi
   [[ -n "$(find "$_gp_cache" -mmin +360 2>/dev/null)" ]] && _gp_cache=""
   if [[ -s "$_gp_cache" && -n "$_gp_pick" ]] && ! agy_model_listed "$_gp_cache" "$_gp_pick"; then
     _gp_alt=""
-    for _gp_k in pass1 pass1_small pass2 pass3_plus; do
-      _gp_r="$(profile_path gemini-pro ".router.$_gp_k")"
-      [[ -n "$_gp_r" ]] || continue
-      _gp_n="$(profile_map_get gemini-pro routes "$_gp_r")"
-      if [[ -n "$_gp_n" ]] && agy_model_listed "$_gp_cache" "$_gp_n"; then _gp_alt="$_gp_r"; break; fi
+    # Same model family first (a missing Hydrogen tier must not pull a
+    # confirmation pass onto a trial model, #255 pass 1), then any router pick.
+    for _gp_fam in "${gemini_pro_route%%:*}" ""; do
+      for _gp_k in pass1 pass1_small pass2 pass3_plus; do
+        _gp_r="$(profile_path gemini-pro ".router.$_gp_k")"
+        [[ -n "$_gp_r" ]] || continue
+        [[ -z "$_gp_fam" || "${_gp_r%%:*}" == "$_gp_fam" ]] || continue
+        _gp_n="$(profile_map_get gemini-pro routes "$_gp_r")"
+        if [[ -n "$_gp_n" ]] && agy_model_listed "$_gp_cache" "$_gp_n"; then _gp_alt="$_gp_r"; break 2; fi
+      done
     done
     if [[ -n "$_gp_alt" ]]; then
       echo "run_reviewers: gemini-pro route '$gemini_pro_route' ($_gp_pick) is not in \`agy models\`; using listed route '$_gp_alt'" >&2
@@ -1055,7 +1088,7 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
       gemini_pro_route_reason="${gemini_pro_route_reason}+unlisted_no_alternative"
     fi
   fi
-  unset _gp_cache _gp_pick _gp_alt _gp_k _gp_r _gp_n
+  unset _gp_cache _gp_pick _gp_alt _gp_k _gp_r _gp_n _gp_fam _gp_tb _gp_t
 fi
 gemini_pro_route_used=""
 if [[ -n "$gemini_pro_route" ]]; then

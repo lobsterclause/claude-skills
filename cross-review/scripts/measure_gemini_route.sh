@@ -104,20 +104,36 @@ if [[ "$if_due" == 1 ]]; then
 BANNER
 fi
 
+# The like-for-like band starts at the router's own small-diff threshold.
+BIG_LINES=""
+command -v jq >/dev/null 2>&1 && [[ -f "$PROFILE" ]] && BIG_LINES="$(jq -r '.["gemini-pro"].router.small_diff_lines // empty' "$PROFILE" 2>/dev/null)"
+case "$BIG_LINES" in ''|*[!0-9]*) BIG_LINES=80 ;; esac
+
 # Row by row, so one torn row is counted and reported, never a parse error that
 # takes the report (and under --if-due, the round in front of it) down.
 jq -cR 'select(test("^\\s*$") | not)
         | ((fromjson? // null) as $r
            | if ($r | type) == "object" then $r else {__unparseable: true} end)' "$runlog" |
-jq -rs --arg since "$since" '
+jq -rs --arg since "$since" --argjson big "$BIG_LINES" '
   (map(select(.__unparseable == true)) | length) as $unparseable
   | map(select(.__unparseable != true))
   |
+  # Pass-1 diff size: the recorded pass_context/diff_lines when present, else
+  # parsed from either pass-1 reason (pass1(lines=N), pass1_small(lines=N<M)),
+  # so lowering small_diff_lines does not drop old pass1_small runs. null when
+  # the run was not a pass 1 or its size is unknown.
+  def p1lines:
+    # .d is diff_size.lines of the whole round, which pinned routes also record.
+    (.g.diff_lines // .d) as $l
+    | if (.g.pass_context != null and $l != null)
+    then (if .g.pass_context == 1 then ($l | tonumber? // null) else null end)
+    else ((.g.route_reason // "") | (capture("^pass1(_small)?\\(lines=(?<n>[0-9]+)") | .n | tonumber)? // null)
+    end;
   def med($xs): ($xs | sort) as $s
     | if ($s | length) == 0 then null else $s[(($s | length) / 2 | floor)] end;
 
   map(select(.reviewers["gemini-pro"] != null and .ts != null and .ts >= $since)
-      | {ts, verdict, g: .reviewers["gemini-pro"]})                      as $all
+      | {ts, verdict, g: .reviewers["gemini-pro"], d: (.diff_size.lines // null)})                      as $all
   | ($all | map(select(.g.route != null)))                               as $routed
   | ($all | length - ($routed | length))                                 as $unrouted
   | ($routed | map(.g.route) | unique)                                   as $routes
@@ -141,6 +157,21 @@ jq -rs --arg since "$since" '
       | ($scored | length) as $ks
       | ($laps | map(select(.g.status == "timed_out" or .g.timed_out == true)) | length) as $to
       | "  \($r | . + "                 " | .[0:16]) | \($n | pad(4)) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \($q | pad(5)) | \($n - $k - $q | pad(5)) | \("\($to * 100 / $n | floor)%" | pad(9)) | \(if $k == 0 then "-" else med($ok | map(.g.duration_s // 0)) end | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))\(if $ks < 20 then "*" else "" end)" end | pad(12)) | \(if $k == 0 then "-" else "\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" end | pad(6))"),
+    "",
+    "  like for like: ok pass-1 runs on diffs of \($big)+ lines that ran the model they asked for",
+    "  route            |  ok  | median_s | findings/run | CLEAN%",
+    "  -----------------+------+----------+--------------+-------",
+    ($routed
+      | map(select(.g.status == "ok"
+                   and .g.model_resolved != null and .g.model_resolved == .g.model
+                   and ((p1lines // -1) >= $big)))
+      | group_by(.g.route) | .[]
+      | . as $ok | ($ok | length) as $k
+      | ($ok | map(select(.g.findings_total != null))) as $scored | ($scored | length) as $ks
+      | "  \($ok[0].g.route | . + "                 " | .[0:16]) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \(med($ok | map(.g.duration_s // 0)) | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))\(if $ks < 20 then "*" else "" end)" end | pad(12)) | \("\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" | pad(6))"),
+    (($routed | map(select(.g.status == "ok" and .g.model_resolved == null and ((p1lines // -1) >= $big))) | length) as $unv
+     | if $unv > 0 then "  left out: \($unv) run(s) in the band whose served model was not recorded" else empty end),
+    "  Same pass and diff-size band, so these rows compare models, not workloads.",
     "",
     "  by rule that fired (route_reason, pass number stripped):",
     ($routed | group_by(.g.route_reason // "?" | sub("\\([^)]*\\)"; "")) | .[]

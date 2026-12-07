@@ -20,7 +20,11 @@ mkdir -p "$T/bin" "$T/home"; export HOME="$T/home"
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
 if [ "$1" = "models" ]; then
-  printf "gemini-4-argon-high\tGemini 4 Argon (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n"; exit 0; fi
+  # run_reviewers.sh probes this on a cold cache: list every fixture route
+  # unless a case sets AGY_MODELS_OUT to a narrower list.
+  if [ -n "${AGY_MODELS_FAIL:-}" ]; then exit 1; fi
+  if [ -n "${AGY_MODELS_OUT:-}" ]; then printf "$AGY_MODELS_OUT"; exit 0; fi
+  for l in Low Medium High XHigh; do for m in Argon Hydrogen Neon; do printf "x\tGemini 4 %s (%s)\n" "$m" "$l"; done; done; exit 0; fi
 for a in "$@"; do printf '%s\n' "$a"; done >"$AGY_ARGV"
 printf "shim review: no findings\n"
 SHIM
@@ -163,11 +167,38 @@ assert_eq "listed pick is untouched" "$(field route_reason | sed 's/(.*//')" "pa
 printf 'gemini-4-argon-high-preview\tGemini 4 Argon Preview (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availsup
 assert_eq "argon-high-preview listed (not argon-high): falls to the listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
-# a cache past the 6h TTL is not authoritative -> no reroute
+# a bad override stays on .model, but .model is availability-checked too (#255)
+printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+run "$T/big" availbad --gemini-pro-route nonsense
+assert_eq "bad override + unlisted .model: falls to a listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+case "$(field route_reason)" in default\(bad_override\)+unlisted_fallback) ok "  reason is default(bad_override)+unlisted_fallback" ;; *) bad "  reason: $(field route_reason)" ;; esac
+# a missing tier prefers the same model family over the pass-1 model (#255)
+printf 'gemini-4-argon-high\tGemini 4 Argon (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+prior_passes "$T/big" availfam 1
+run "$T/big" availfam --allow-full-rereview
+assert_eq "pass 2 with hydrogen:high unlisted stays on Hydrogen, not the pass-1 model" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+# a cold cache is filled by a bounded `agy models` probe before dispatch (#255)
+rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE"
+AGY_MODELS_OUT='x\tGemini 4 Hydrogen (XHigh)\n' run "$T/big" availcold
+assert_eq "cold cache: probe runs, unlisted pass-1 pick falls to a listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+[[ -s "$CROSS_REVIEW_AGY_MODELS_CACHE" ]] && ok "  the probe wrote the cache" || bad "  no cache written"
+# a failed probe is not repeated for 10 minutes (#255 pass 3)
+rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE" "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed"
+AGY_MODELS_FAIL=1 run "$T/big" availcool1
+[[ -f "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed" ]] && ok "a failed probe leaves a marker" || bad "no probe_failed marker"
+AGY_MODELS_OUT='x\tGemini 4 Hydrogen (XHigh)\n' run "$T/big" availcool2
+assert_eq "within the cooldown the probe is not rerun (unknown -> pick kept)" "$MODEL" "Gemini 4 Argon (High)"
+rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed"
+# a cache past the 6h TTL is refreshed by the probe, not trusted
 printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 touch -t 202001010000 "$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availstale
-assert_eq "stale cache is ignored: pick kept" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "stale cache is refreshed (fresh list has the pick): pick kept" "$MODEL" "Gemini 4 Argon (High)"
+# ... and when the refresh fails, a stale list is unknown, not a reason to reroute
+printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+touch -t 202001010000 "$CROSS_REVIEW_AGY_MODELS_CACHE"
+AGY_MODELS_FAIL=1 run "$T/big" availstalefail
+assert_eq "stale cache + failed probe: pick kept" "$MODEL" "Gemini 4 Argon (High)"
 # not in the roster -> the availability block stays silent
 printf '#!/bin/sh\nprintf "shim review: no findings\\n"\n' >"$T/bin/codex"; chmod +x "$T/bin/codex"
 printf 'gemini-9-other\tSome Other Model\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"   # fresh mtime: the guard, not staleness, must keep it silent
@@ -227,7 +258,10 @@ assert_eq "any one routed model listed (slug shape) -> true" \
 echo "── live profile shape (the table, pinned) ──"
 P="$SKILL/references/reviewer_profiles.json"
 assert_eq "router.small_diff_lines" "$(jq '.["gemini-pro"].router.small_diff_lines' "$P")" "80"
-assert_eq "router.pass1"       "$(jq -r '.["gemini-pro"].router.pass1' "$P")"       "hydrogen:xhigh"
+assert_eq "router.pass1 (Neon trial to the 2026-12-21 review)" "$(jq -r '.["gemini-pro"].router.pass1' "$P")" "neon:xhigh"
+assert_eq "the Neon trial is recorded in the notes" \
+  "$(jq -r '.["gemini-pro"].notes | contains("NEON TRIAL 2026-12-07")' "$P")" "true"
+assert_eq "or_fallback.model follows .model" "$(jq -r '.["gemini-pro"].or_fallback.model' "$P")" "google/gemini-4-neon"
 assert_eq "no argon route left (agy stopped listing it 2026-12-04)" \
   "$(jq -r '.["gemini-pro"] | [.model, (.routes|keys[]), .router.pass1] | map(test("(?i)argon")) | any' "$P")" "false"
 assert_eq "router.pass1_small" "$(jq -r '.["gemini-pro"].router.pass1_small' "$P")" "hydrogen:xhigh"

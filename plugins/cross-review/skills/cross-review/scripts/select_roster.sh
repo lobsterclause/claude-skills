@@ -202,7 +202,13 @@ if command -v agy >/dev/null 2>&1; then
       # -k 5: agy ignores SIGTERM while stuck in its quota-retry network loop
       # (observed 2026-07-01: a plain 15s timeout never fired and the probe
       # hung for minutes) — escalate to SIGKILL 5s after TERM.
-      "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null && mv "$models_tmp" "$models_cache" || rm -f "$models_tmp"
+      # A failure leaves a marker so run_reviewers.sh does not repeat the
+      # probe straight away (#255 pass 3).
+      if "$TIMEOUT_BIN" -k 5 15 agy models >"$models_tmp" 2>/dev/null; then
+        mv "$models_tmp" "$models_cache"; rm -f "$models_cache.probe_failed"
+      else
+        rm -f "$models_tmp"; : >"$models_cache.probe_failed"
+      fi
     fi
     # No timeout binary anywhere → do NOT probe unbounded (an unhealthy agy
     # can hang for minutes and block every review at roster selection —
