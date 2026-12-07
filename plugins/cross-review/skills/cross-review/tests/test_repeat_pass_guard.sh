@@ -499,6 +499,33 @@ STUB
     bad "env channel"; echo "      argv: $(tr '\n' ' ' < "$TMP/dargv5" 2>/dev/null)"
   fi
 
+  # ── each pass in its OWN linked worktree, as worktree.sh runs them (#259) ──
+  # The project half of the key came from the checkout's directory, which is a
+  # new cr-<id>-<ts> worktree every pass, so pass 2 always read as pass 1.
+  WT1="$TMP/cr-pr-888-1"; WT2="$TMP/cr-pr-888-2"
+  (cd "$DREPO" && git worktree add -q --detach "$WT1" HEAD) >/dev/null 2>&1
+  WH1="$(cd "$WT1" && git rev-parse HEAD)"
+  (cd "$DREPO" && echo wt >> f.txt && git commit -qam wt2 && git worktree add -q --detach "$WT2" HEAD) >/dev/null 2>&1
+  wt_run() {  # wt_run <worktree> <argv_out> [extra args...]
+    local wt="$1" argv_out="$2"; shift 2
+    (cd "$wt" && HOME="$FAKE_HOME" NVM_DIR="$TMP/no-nvm" \
+      CROSS_REVIEW_STATE_DIR="$TMP/wt_state" CODEX_ARGV_OUT="$argv_out" PATH="$BIN:/opt/homebrew/bin:/usr/bin:/bin" \
+      timeout 120 bash "$RR" --out "$(mktemp -d)" --reviewers codex --timeout-codex 30 --subject-id pr-888 "$@") >/dev/null 2>&1
+  }
+  wt_run "$WT1" "$TMP/wargv1" --base "$DB"
+  wt_run "$WT2" "$TMP/wargv2" --base "$WH1" --prev-severity High
+  if grep -q 'model_reasoning_effort="high"' "$TMP/wargv2" 2>/dev/null; then
+    ok "pass 2 in a NEW worktree of the same repo reads as pass 2 (ladder escalates)"
+  else
+    bad "pass 2 in a new worktree read as pass 1"; echo "      argv: $(tr '\n' ' ' < "$TMP/wargv2" 2>/dev/null)"
+  fi
+  got="$(cd "$WT2" && bash "$GUARD" --state-dir "$TMP/wt_state/last_base" --branch pr-888 --pass-context 2>/dev/null)"
+  assert_pc="${got:-empty}"
+  [[ "$assert_pc" == 3 ]] && ok "--pass-context from either worktree counts both passes (next = 3)" || bad "--pass-context from WT2: $assert_pc (want 3)"
+  pj1="$(cd "$WT1" && bash "$GUARD" --state-dir "$TMP/wt_pj" --branch b --base-sha a --head-sha h1 --record >/dev/null 2>&1; ls "$TMP/wt_pj")"
+  pj0="$(cd "$DREPO" && bash "$GUARD" --state-dir "$TMP/wt_pj0" --branch b --base-sha a --head-sha h1 --record >/dev/null 2>&1; ls "$TMP/wt_pj0")"
+  [[ -n "$pj1" && "$pj1" == "$pj0" ]] && ok "a worktree keys on the main checkout's name (plain-checkout keys unchanged)" || bad "worktree key '$pj1' != checkout key '$pj0'"
+
   # An explicit flag outranks the derivation, in both directions.
   effort_run "$TMP/eff_state2" "$TMP/argv3" --codex-effort low
   if grep -q 'model_reasoning_effort="low"' "$TMP/argv3" 2>/dev/null; then

@@ -98,7 +98,26 @@ done
 
 # Fall back to git only for what the caller omitted, so the guard is fully
 # testable without a repo (and usable from inside one without plumbing).
-[[ -z "$project"  ]] && project="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
+# The project is the REPOSITORY, not the checkout (#259). cross-review runs each
+# pass in its own linked worktree named cr-<id>-<timestamp>-<pid>, so keying on
+# the checkout's directory (--show-toplevel) minted a new key every pass: the
+# guard found no prior round, --pass-context answered 1 forever, and the codex
+# ladder and gemini-pro router treated every pass as the first (468 of 475
+# later codex passes, 2026-11-14..12-07). --git-common-dir is shared by every
+# worktree of a repository; its parent is the main checkout, whose name is what
+# --show-toplevel printed there before, so keys in a plain checkout are
+# unchanged. Anything that is not <dir>/.git (a submodule's .git/modules/<x>,
+# a bare repo) keeps the old toplevel name.
+if [[ -z "$project" ]]; then
+  _cdir="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+  [[ -n "$_cdir" ]] && _cdir="$(cd "$_cdir" 2>/dev/null && pwd -P || true)"
+  if [[ -n "$_cdir" && "$(basename "$_cdir")" == ".git" ]]; then
+    project="$(basename "$(dirname "$_cdir")")"
+  else
+    project="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
+  fi
+  unset _cdir
+fi
 [[ -z "$branch"   ]] && branch="$(git symbolic-ref --short -q HEAD 2>/dev/null || true)"
 [[ -z "$head_sha" ]] && head_sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
 
