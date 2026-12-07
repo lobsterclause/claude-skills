@@ -333,7 +333,9 @@ if [[ -f "$RR" ]] && command -v git >/dev/null 2>&1; then
   B="$(cat "$TMP/base_sha")"; H1="$(cat "$TMP/head1")"
 
   export CROSS_REVIEW_STATE_DIR="$TMP/integ_state"
-  bash "$GUARD" --record --project repo --branch feat/guard     --base-sha "$B" --head-sha "$H1" >/dev/null 2>&1
+  # Derived, not --project: the key is whatever run_reviewers.sh will derive
+  # from inside the repo (#259 changed it from the directory basename).
+  (cd "$REPO" && bash "$GUARD" --record --branch feat/guard     --base-sha "$B" --head-sha "$H1") >/dev/null 2>&1
   # a fix commit lands, then the caller wrongly re-uses the original base
   (cd "$REPO" && echo three >> f.txt && git commit -qam fix2) >/dev/null 2>&1
 
@@ -524,7 +526,35 @@ STUB
   [[ "$assert_pc" == 3 ]] && ok "--pass-context from either worktree counts both passes (next = 3)" || bad "--pass-context from WT2: $assert_pc (want 3)"
   pj1="$(cd "$WT1" && bash "$GUARD" --state-dir "$TMP/wt_pj" --branch b --base-sha a --head-sha h1 --record >/dev/null 2>&1; ls "$TMP/wt_pj")"
   pj0="$(cd "$DREPO" && bash "$GUARD" --state-dir "$TMP/wt_pj0" --branch b --base-sha a --head-sha h1 --record >/dev/null 2>&1; ls "$TMP/wt_pj0")"
-  [[ -n "$pj1" && "$pj1" == "$pj0" ]] && ok "a worktree keys on the main checkout's name (plain-checkout keys unchanged)" || bad "worktree key '$pj1' != checkout key '$pj0'"
+  [[ -n "$pj1" && "$pj1" == "$pj0" ]] && ok "a linked worktree and its main checkout share one key" || bad "worktree key '$pj1' != checkout key '$pj0'"
+
+  # keyfile <dir> [env...]: the record file the guard writes from <dir>, no --project.
+  keyfile() {
+    local d="$1" sd; shift; sd="$(mktemp -d)"
+    (cd "$d" && env "$@" bash "$GUARD" --state-dir "$sd" --branch b --base-sha a --head-sha h1 --record) >/dev/null 2>&1
+    ls "$sd"
+  }
+  mkrepo() { mkdir -p "$1" && (cd "$1" && git init -q . && git config user.email t@t && git config user.name t && echo x > f && git add f && git commit -qm i) >/dev/null 2>&1; }
+  # Two unrelated repos that share a directory name must not share a key (#260 pass 1).
+  mkrepo "$TMP/orga/api"; mkrepo "$TMP/orgb/api"
+  ka="$(keyfile "$TMP/orga/api")"; kb="$(keyfile "$TMP/orgb/api")"
+  [[ -n "$ka" && "$ka" != "$kb" ]] && ok "same-named repos (no remote) get different keys" || bad "same-named repos collide: $ka"
+  (cd "$TMP/orga/api" && git remote add origin https://github.com/org-a/api.git; cd "$TMP/orgb/api" && git remote add origin git@github.com:org-b/api.git) >/dev/null 2>&1
+  ka="$(keyfile "$TMP/orga/api")"; kb="$(keyfile "$TMP/orgb/api")"
+  [[ -n "$ka" && "$ka" != "$kb" ]] && ok "same-named repos with different origins get different keys" || bad "same-named remotes collide: $ka"
+  # A clone of org-a/api under another name shares org-a/api's key (identity, not directory).
+  (git clone -q "$TMP/orga/api" "$TMP/elsewhere" && cd "$TMP/elsewhere" && git remote set-url origin https://github.com/org-a/api.git) >/dev/null 2>&1
+  [[ "$(keyfile "$TMP/elsewhere")" == "$ka" ]] && ok "two clones of one origin share a key" || bad "clones of one origin differ"
+  # A bare repo's linked worktrees share one key (gemini-pro, #260 pass 1).
+  (git clone -q --bare "$TMP/orga/api" "$TMP/bare.git" && git -C "$TMP/bare.git" worktree add -q --detach "$TMP/cr-bare-1" && git -C "$TMP/bare.git" worktree add -q --detach "$TMP/cr-bare-2") >/dev/null 2>&1
+  kb1="$(keyfile "$TMP/cr-bare-1")"; kb2="$(keyfile "$TMP/cr-bare-2")"
+  [[ -n "$kb1" && "$kb1" == "$kb2" && "$kb1" != *cr-bare* ]] && ok "a bare repo's worktrees share one key" || bad "bare worktrees: '$kb1' vs '$kb2'"
+  # --separate-git-dir: the checkout and its linked worktrees share one key.
+  (mkdir -p "$TMP/meta" && git clone -q --separate-git-dir "$TMP/meta/.git" "$TMP/orga/api" "$TMP/sep" && git -C "$TMP/sep" worktree add -q --detach "$TMP/cr-sep-1") >/dev/null 2>&1
+  ks0="$(keyfile "$TMP/sep")"; ks1="$(keyfile "$TMP/cr-sep-1")"
+  [[ -n "$ks0" && "$ks0" == "$ks1" ]] && ok "a --separate-git-dir checkout and its worktree share one key" || bad "separate git dir: '$ks0' vs '$ks1'"
+  # CDPATH pointing at another checkout does not change the key (codex, #260 pass 1).
+  [[ "$(keyfile "$TMP/orga/api" CDPATH="$TMP/orgb/api")" == "$(keyfile "$TMP/orga/api")" ]] && ok "CDPATH does not redirect the key" || bad "CDPATH changed the key"
 
   # An explicit flag outranks the derivation, in both directions.
   effort_run "$TMP/eff_state2" "$TMP/argv3" --codex-effort low
