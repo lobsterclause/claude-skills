@@ -141,6 +141,9 @@ run "$T/big" pinp1 --gemini-pro-route hydrogen:xhigh
 [[ "$(field diff_lines)" =~ ^[0-9]+$ ]] && ok "pinned pass 1 records diff_lines" || bad "pinned diff_lines: $(field diff_lines)"
 run "$T/big" autop1
 assert_eq "pinned and routed pass 1 record the same diff_lines" "$(META="$T/out-pinp1/gemini-pro.meta.json" field diff_lines)" "$(field diff_lines)"
+prior_passes "$T/big" pinp3 2
+run "$T/big" pinp3 --allow-full-rereview --gemini-pro-route hydrogen:xhigh
+[[ "$(field diff_lines)" =~ ^[0-9]+$ ]] && ok "diff_lines is recorded on later passes too (#257)" || bad "pass-3 diff_lines: $(field diff_lines)"
 
 echo "── bad override fails closed ──"
 # The last value is a jq-injection attempt: interpolated into the filter it
@@ -257,6 +260,11 @@ EC="$T/empty-cache/agy_models.txt"
 AGY_MODELS_EMPTY=1 CROSS_REVIEW_ALLOW_MISSING_BASELINE=1 CROSS_REVIEW_AGY_MODELS_CACHE="$EC" bash "$S/select_roster.sh" >/dev/null 2>&1
 [[ ! -e "$EC" ]] && ok "select_roster: empty probe publishes no cache" || bad "select_roster published an empty cache"
 [[ -f "$EC.probe_failed" ]] && ok "select_roster: empty probe leaves the cooldown marker" || bad "no probe_failed marker after an empty probe"
+# ... and an expired list the empty probe could not replace is unknown, so it
+# cannot drop gemini-pro (#257).
+rm -f "$EC.probe_failed"; printf 'x\tSome Other Model\n' >"$EC"; touch -t 202001010000 "$EC"
+AGY_MODELS_EMPTY=1 CROSS_REVIEW_ALLOW_MISSING_BASELINE=1 CROSS_REVIEW_AGY_MODELS_CACHE="$EC" bash "$S/select_roster.sh" >/dev/null 2>"$T/sel-stale.err"
+grep -q "assuming gemini-pro exists" "$T/sel-stale.err" && ok "select_roster: an expired list after an empty probe is treated as unknown" || bad "expired list trusted: $(cat "$T/sel-stale.err")"
 
 echo "── availability follows the routed models ──"
 # Only a Flash model listed -> no Argon/Hydrogen -> gemini-pro unavailable.

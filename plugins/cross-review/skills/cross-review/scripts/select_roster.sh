@@ -215,7 +215,9 @@ if command -v agy >/dev/null 2>&1; then
     # can hang for minutes and block every review at roster selection —
     # codex P2, PR #18 pass 2). Fall through to the assume-Pro path below.
   fi
-  if [[ -s "$models_cache" ]]; then
+  # A list past the 6h TTL that the probe could not replace is unknown, not
+  # authoritative: it must not drop gemini-pro from the draw (#257).
+  if [[ -s "$models_cache" && -z "$(find "$models_cache" -mmin +360 2>/dev/null)" ]]; then
     # Slug or display name — see detect_reviewers.sh (agy 1.1.10 switched).
     # Available when any model on the profile's gemini-pro routes is listed.
     agy_routes_listed "$models_cache" "${CROSS_REVIEW_PROFILES_FILE:-$script_dir/../references/reviewer_profiles.json}" && POOL+=(gemini-pro)
