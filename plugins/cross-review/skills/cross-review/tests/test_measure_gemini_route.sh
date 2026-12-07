@@ -46,7 +46,7 @@ OUT="$(bash "$M" --runlog "$RL" --since 2026-11-01 2>&1)"; rc=$?
 [[ $rc -eq 0 ]] && ok "exits 0 on a readable runlog" || bad "rc=$rc"
 grep -Eq 'hydrogen:xhigh +\| +50 \| +20 +\| +25 \| +5 \| +8% \| +100 \| +2 \(20\) \| +25%' <<<"$OUT" && ok "hydrogen:xhigh row: 50 laps = 20 ok + 25 quota + 5 other, 8% timed out; median, findings/run and CLEAN% over ok runs only" || bad "hydrogen:xhigh row wrong: $OUT"
 grep -Eq 'hydrogen:medium +\| +4 \| +4\*' <<<"$OUT" && ok "a thin cell is starred" || bad "no star on the thin cell"
-grep -Eq 'hydrogen:medium .*\| +0 \(3\) \|' <<<"$OUT" && ok "findings/run skips ok runs with no findings_total and shows the sample" || bad "unrecorded findings counted: $OUT"
+grep -Eq 'hydrogen:medium .*\| +0 \(3\)\* \|' <<<"$OUT" && ok "findings/run skips ok runs with no findings_total and shows the sample" || bad "unrecorded findings counted: $OUT"
 grep -q "NOT ENOUGH DATA" <<<"$OUT" && bad "footer warns with 24 ok runs" || ok "no data warning with 20+ ok runs"
 grep -q "routed laps: 56 .* 1" <<<"$OUT" && ok "unrouted rows are counted apart, pre---since rows excluded" || bad "routed/unrouted counts: $OUT"
 grep -Eq 'hydrogen:low +\| +2 \| +0\* \| +2 \| +0 \| +0% \| +- \| +- \| +-' <<<"$OUT" && ok "a route with no ok runs prints - for what it cannot measure" || bad "quota-only route row wrong: $OUT"
@@ -57,6 +57,10 @@ grep -q "pass1" <<<"$OUT" && ok "groups by the rule that fired" || bad "no rule 
 BIG="$TMP/big.jsonl"; : >"$BIG"
 for i in $(seq 1 1000); do printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:high","status":"ok","duration_s":5,"findings_total":1}}}\n' >>"$BIG"; done
 grep -Eq 'hydrogen:high +\| +1000 \| +1000 ' <<<"$(bash "$M" --runlog "$BIG" --since 2026-11-01 2>&1)" && ok "1000 ok runs print as 1000, not 000" || bad "wide count truncated"
+# 20+ ok runs but only one recorded findings count: the findings cell is starred.
+SP="$TMP/sparse.jsonl"; : >"$SP"
+for i in $(seq 1 21); do f=null; [[ $i -eq 1 ]] && f=8; printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:xhigh","status":"ok","duration_s":5,"findings_total":%s}}}\n' "$f" >>"$SP"; done
+grep -Eq 'hydrogen:xhigh +\| +21 \| +21  .*\| +8 \(1\)\* \|' <<<"$(bash "$M" --runlog "$SP" --since 2026-11-01 2>&1)" && ok "a findings average over fewer than 20 recorded counts is starred" || bad "sparse findings not starred"
 # Mostly quota walls: 25 routed laps but only 5 ok runs is still not enough data.
 QL="$TMP/quota.jsonl"; : >"$QL"
 for i in $(seq 1 5); do printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:xhigh","status":"ok","duration_s":5,"findings_total":1}}}\n' >>"$QL"; done

@@ -140,7 +140,7 @@ jq -rs --arg since "$since" '
       | ($ok | map(select(.g.findings_total != null))) as $scored
       | ($scored | length) as $ks
       | ($laps | map(select(.g.status == "timed_out" or .g.timed_out == true)) | length) as $to
-      | "  \($r | . + "                 " | .[0:16]) | \($n | pad(4)) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \($q | pad(5)) | \($n - $k - $q | pad(5)) | \("\($to * 100 / $n | floor)%" | pad(9)) | \(if $k == 0 then "-" else med($ok | map(.g.duration_s // 0)) end | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))" end | pad(12)) | \(if $k == 0 then "-" else "\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" end | pad(6))"),
+      | "  \($r | . + "                 " | .[0:16]) | \($n | pad(4)) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \($q | pad(5)) | \($n - $k - $q | pad(5)) | \("\($to * 100 / $n | floor)%" | pad(9)) | \(if $k == 0 then "-" else med($ok | map(.g.duration_s // 0)) end | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))\(if $ks < 20 then "*" else "" end)" end | pad(12)) | \(if $k == 0 then "-" else "\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" end | pad(6))"),
     "",
     "  by rule that fired (route_reason, pass number stripped):",
     ($routed | group_by(.g.route_reason // "?" | sub("\\([^)]*\\)"; "")) | .[]
@@ -156,7 +156,8 @@ jq -rs --arg since "$since" '
     "               with no findings_total is missing telemetry, not zero findings. PROXY for review quality. Routes see different work",
     "               (pass, diff size), so do not rank them head to head; look at each over time.",
     "  CLEAN%       share of ok runs whose round verdict was CLEAN.",
-    "  *            fewer than 20 ok runs — noise, not a signal.",
+    "  *            fewer than 20 ok runs (after findings/run: fewer than 20 with a",
+    "               recorded count) — noise, not a signal.",
     "",
     (if ($routed | map(select(.g.status == "ok")) | length) < 20
      then "  NOT ENOUGH DATA YET — fewer than 20 ok runs in total. Re-run later."
