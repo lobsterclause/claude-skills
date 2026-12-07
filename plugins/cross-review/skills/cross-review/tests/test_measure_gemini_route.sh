@@ -61,6 +61,20 @@ grep -Eq 'hydrogen:high +\| +1000 \| +1000 ' <<<"$(bash "$M" --runlog "$BIG" --s
 SP="$TMP/sparse.jsonl"; : >"$SP"
 for i in $(seq 1 21); do f=null; [[ $i -eq 1 ]] && f=8; printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:xhigh","status":"ok","duration_s":5,"findings_total":%s}}}\n' "$f" >>"$SP"; done
 grep -Eq 'hydrogen:xhigh +\| +21 \| +21  .*\| +8 \(1\)\* \|' <<<"$(bash "$M" --runlog "$SP" --since 2026-11-01 2>&1)" && ok "a findings average over fewer than 20 recorded counts is starred" || bad "sparse findings not starred"
+# Like for like: only ok pass-1 laps on diffs at or over the router's
+# small_diff_lines (80 in the live profile) land in the band table.
+LL="$TMP/band.jsonl"; : >"$LL"
+lrow() { printf '{"ts":"2026-11-20T00:00:00Z","verdict":"%s","reviewers":{"gemini-pro":{"route":"%s","route_reason":"%s","status":"%s","duration_s":%s,"findings_total":%s}}}\n' "$@" >>"$LL"; }
+lrow CLEAN neon:xhigh "pass1(lines=649)" ok 500 3
+lrow FIXES_APPLIED neon:xhigh "pass1(lines=120)" ok 300 5
+lrow CLEAN hydrogen:xhigh "pass1(lines=200)+unlisted_fallback" ok 250 2
+lrow CLEAN hydrogen:xhigh "pass1_small(lines=10<80)" ok 50 0
+lrow CLEAN hydrogen:xhigh "pass1(lines=300)" quota 4 0
+lrow CLEAN hydrogen:high "pass2" ok 100 1
+BAND="$(bash "$M" --runlog "$LL" --since 2026-11-01 2>&1 | sed -n '/like for like/,/compare models/p')"
+grep -Eq 'neon:xhigh +\| +2\* \| +500 \| +4 \(2\)\* \| +50%' <<<"$BAND" && ok "band table: neon:xhigh over its two big pass-1 runs" || bad "band neon row: $BAND"
+grep -Eq 'hydrogen:xhigh +\| +1\* \| +250 \| +2 \(1\)\*' <<<"$BAND" && ok "band table keeps a fallback pass-1 run, drops small-diff and quota laps" || bad "band hydrogen row: $BAND"
+grep -q 'hydrogen:high' <<<"$BAND" && bad "a pass-2 run leaked into the band" || ok "pass-2 runs stay out of the band"
 # Mostly quota walls: 25 routed laps but only 5 ok runs is still not enough data.
 QL="$TMP/quota.jsonl"; : >"$QL"
 for i in $(seq 1 5); do printf '{"ts":"2026-11-20T00:00:00Z","verdict":"CLEAN","reviewers":{"gemini-pro":{"route":"hydrogen:xhigh","status":"ok","duration_s":5,"findings_total":1}}}\n' >>"$QL"; done

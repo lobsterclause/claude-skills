@@ -163,6 +163,16 @@ assert_eq "listed pick is untouched" "$(field route_reason | sed 's/(.*//')" "pa
 printf 'gemini-4-argon-high-preview\tGemini 4 Argon Preview (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availsup
 assert_eq "argon-high-preview listed (not argon-high): falls to the listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+# a bad override stays on .model, but .model is availability-checked too (#255)
+printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+run "$T/big" availbad --gemini-pro-route nonsense
+assert_eq "bad override + unlisted .model: falls to a listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+case "$(field route_reason)" in default\(bad_override\)+unlisted_fallback) ok "  reason is default(bad_override)+unlisted_fallback" ;; *) bad "  reason: $(field route_reason)" ;; esac
+# a missing tier prefers the same model family over the pass-1 model (#255)
+printf 'gemini-4-argon-high\tGemini 4 Argon (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+prior_passes "$T/big" availfam 1
+run "$T/big" availfam --allow-full-rereview
+assert_eq "pass 2 with hydrogen:high unlisted stays on Hydrogen, not the pass-1 model" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
 # a cache past the 6h TTL is not authoritative -> no reroute
 printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 touch -t 202001010000 "$CROSS_REVIEW_AGY_MODELS_CACHE"

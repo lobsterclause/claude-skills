@@ -995,6 +995,11 @@ if [[ -n "$gemini_pro_route" ]]; then
   else
     echo "run_reviewers: ignoring unknown --gemini-pro-route '$gemini_pro_route' (allowed: $(jq -r '.["gemini-pro"].routes // {} | keys | join(", ")' "$profile_file" 2>/dev/null))" >&2
     gemini_pro_route="" ; gemini_pro_route_reason="default(bad_override)"
+    # Stay on .model (a typo must not move the round onto the pass rule), but
+    # as the route that names it, so the availability check below still runs:
+    # otherwise an unlisted default is dispatched unchecked (#255 pass 1).
+    gemini_pro_route="$(jq -r --arg m "$(profile_path gemini-pro '.model')" \
+      '.["gemini-pro"].routes // {} | to_entries[] | select(.value == $m) | .key' "$profile_file" 2>/dev/null | head -1)"
   fi
 elif [[ -n "$(profile_path gemini-pro '.router.pass1')" ]]; then
   if (( gemini_pro_pass >= 3 )); then
@@ -1042,11 +1047,16 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
   [[ -n "$(find "$_gp_cache" -mmin +360 2>/dev/null)" ]] && _gp_cache=""
   if [[ -s "$_gp_cache" && -n "$_gp_pick" ]] && ! agy_model_listed "$_gp_cache" "$_gp_pick"; then
     _gp_alt=""
-    for _gp_k in pass1 pass1_small pass2 pass3_plus; do
-      _gp_r="$(profile_path gemini-pro ".router.$_gp_k")"
-      [[ -n "$_gp_r" ]] || continue
-      _gp_n="$(profile_map_get gemini-pro routes "$_gp_r")"
-      if [[ -n "$_gp_n" ]] && agy_model_listed "$_gp_cache" "$_gp_n"; then _gp_alt="$_gp_r"; break; fi
+    # Same model family first (a missing Hydrogen tier must not pull a
+    # confirmation pass onto a trial model, #255 pass 1), then any router pick.
+    for _gp_fam in "${gemini_pro_route%%:*}" ""; do
+      for _gp_k in pass1 pass1_small pass2 pass3_plus; do
+        _gp_r="$(profile_path gemini-pro ".router.$_gp_k")"
+        [[ -n "$_gp_r" ]] || continue
+        [[ -z "$_gp_fam" || "${_gp_r%%:*}" == "$_gp_fam" ]] || continue
+        _gp_n="$(profile_map_get gemini-pro routes "$_gp_r")"
+        if [[ -n "$_gp_n" ]] && agy_model_listed "$_gp_cache" "$_gp_n"; then _gp_alt="$_gp_r"; break 2; fi
+      done
     done
     if [[ -n "$_gp_alt" ]]; then
       echo "run_reviewers: gemini-pro route '$gemini_pro_route' ($_gp_pick) is not in \`agy models\`; using listed route '$_gp_alt'" >&2
@@ -1056,7 +1066,7 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
       gemini_pro_route_reason="${gemini_pro_route_reason}+unlisted_no_alternative"
     fi
   fi
-  unset _gp_cache _gp_pick _gp_alt _gp_k _gp_r _gp_n
+  unset _gp_cache _gp_pick _gp_alt _gp_k _gp_r _gp_n _gp_fam
 fi
 gemini_pro_route_used=""
 if [[ -n "$gemini_pro_route" ]]; then

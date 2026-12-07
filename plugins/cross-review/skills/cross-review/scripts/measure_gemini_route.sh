@@ -104,12 +104,17 @@ if [[ "$if_due" == 1 ]]; then
 BANNER
 fi
 
+# The like-for-like band starts at the router's own small-diff threshold.
+BIG_LINES=""
+command -v jq >/dev/null 2>&1 && [[ -f "$PROFILE" ]] && BIG_LINES="$(jq -r '.["gemini-pro"].router.small_diff_lines // empty' "$PROFILE" 2>/dev/null)"
+case "$BIG_LINES" in ''|*[!0-9]*) BIG_LINES=80 ;; esac
+
 # Row by row, so one torn row is counted and reported, never a parse error that
 # takes the report (and under --if-due, the round in front of it) down.
 jq -cR 'select(test("^\\s*$") | not)
         | ((fromjson? // null) as $r
            | if ($r | type) == "object" then $r else {__unparseable: true} end)' "$runlog" |
-jq -rs --arg since "$since" '
+jq -rs --arg since "$since" --argjson big "$BIG_LINES" '
   (map(select(.__unparseable == true)) | length) as $unparseable
   | map(select(.__unparseable != true))
   |
@@ -141,6 +146,19 @@ jq -rs --arg since "$since" '
       | ($scored | length) as $ks
       | ($laps | map(select(.g.status == "timed_out" or .g.timed_out == true)) | length) as $to
       | "  \($r | . + "                 " | .[0:16]) | \($n | pad(4)) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \($q | pad(5)) | \($n - $k - $q | pad(5)) | \("\($to * 100 / $n | floor)%" | pad(9)) | \(if $k == 0 then "-" else med($ok | map(.g.duration_s // 0)) end | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))\(if $ks < 20 then "*" else "" end)" end | pad(12)) | \(if $k == 0 then "-" else "\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" end | pad(6))"),
+    "",
+    "  like for like: pass 1 on diffs of \($big)+ lines (route_reason pass1(lines=N), N >= \($big))",
+    "  route            |  ok  | median_s | findings/run | CLEAN%",
+    "  -----------------+------+----------+--------------+-------",
+    ($routed
+      | map(select(.g.status == "ok"
+                   and ((.g.route_reason // "") | test("^pass1\\(lines=[0-9]+\\)"))
+                   and (((.g.route_reason | capture("^pass1\\(lines=(?<n>[0-9]+)\\)").n) | tonumber) >= $big)))
+      | group_by(.g.route) | .[]
+      | . as $ok | ($ok | length) as $k
+      | ($ok | map(select(.g.findings_total != null))) as $scored | ($scored | length) as $ks
+      | "  \($ok[0].g.route | . + "                 " | .[0:16]) | \($k | pad(3))\(if $k < 20 then "*" else " " end) | \(med($ok | map(.g.duration_s // 0)) | pad(8)) | \(if $ks == 0 then "-" else "\((($scored | map(.g.findings_total) | add) * 100 / $ks | floor) / 100) (\($ks))\(if $ks < 20 then "*" else "" end)" end | pad(12)) | \("\(($ok | map(select(.verdict == "CLEAN")) | length) * 100 / $k | floor)%" | pad(6))"),
+    "  Same pass and diff-size band, so these rows compare models, not workloads.",
     "",
     "  by rule that fired (route_reason, pass number stripped):",
     ($routed | group_by(.g.route_reason // "?" | sub("\\([^)]*\\)"; "")) | .[]
