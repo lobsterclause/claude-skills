@@ -140,12 +140,12 @@ The fixed non-codex baseline since 2026-09-07, gated by `CROSS_REVIEW_GLM_BASELI
 ```bash
 POST https://api.z.ai/api/coding/paas/v4/chat/completions
 Authorization: Bearer $ZAI_API_KEY        # header reaches curl on stdin, never argv
-{"model": "glm-5.3", "messages": [{"role": "user", "content": "<prompt+diff>"}], "stream": false}
+{"model": "glm-5.4", "messages": [{"role": "user", "content": "<prompt+diff>"}], "stream": false}
 ```
 
 - **Key**: `$ZAI_API_KEY`, else `$Z_AI_API_KEY` (what Z.ai's own docs print), else `~/.config/zai/key` (single line, `chmod 600`). No key → the baseline is unavailable and the round refuses to start (fail-closed, same rule as a missing `codex`).
 - **Endpoint**: overridable with `$CROSS_REVIEW_ZAI_ENDPOINT` — Z.ai serves plan traffic from more than one base depending on region and tier, and a plan change should not need a code change.
-- **Model**: pinned in `reviewer_profiles.json` (`glm-coding.model`, currently `glm-5.3`), like every other model id in the fleet. Note the slug has **no `z-ai/` prefix** — that prefix is OpenRouter's namespacing, not Z.ai's.
+- **Model**: pinned in `reviewer_profiles.json` (`glm-coding.model`, currently `glm-5.4` since 2026-12-07), like every other model id in the fleet. Note the slug has **no `z-ai/` prefix** — that prefix is OpenRouter's namespacing, not Z.ai's.
 - **No `X-Title` header.** That is OpenRouter-specific attribution metadata; sending it to other endpoints is noise (kimi27's first sampled finding).
 - **Not covered by the OpenRouter kill switch.** `CROSS_REVIEW_OPENROUTER=0` disables the pool and the `or_fallback` rescue lane; `glm-coding` talks to Z.ai directly and keeps running. That separation is the point of the seat.
 - **Same provider as the `glm` rotation seat** (Zhipu, and the same GLM 5.3 weights). If both ever run in one round, their agreement is **one** provider vote, not two.

@@ -159,7 +159,7 @@ assert_eq "glm-coding lane writes meta" "$([[ -f "$T/o_glmc/glm-coding.meta.json
 assert_eq "meta records the Z.ai lane, not OpenRouter" \
   "$(jq -r '.cli' "$T/o_glmc/glm-coding.meta.json")" "zai"
 assert_eq "meta records the pinned model from the profile" \
-  "$(jq -r '.model' "$T/o_glmc/glm-coding.meta.json")" "glm-5.3"
+  "$(jq -r '.model' "$T/o_glmc/glm-coding.meta.json")" "glm-5.4"
 assert_eq "the lane succeeded end to end" \
   "$(jq -r '.exit_code' "$T/o_glmc/glm-coding.meta.json")" "0"
 # The key must be the Z.ai one and must arrive on stdin, never argv — the same
