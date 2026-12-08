@@ -104,7 +104,7 @@
 
 set -uo pipefail
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=lib_project_namespace.sh
 source "$script_dir/lib_project_namespace.sh"
 
@@ -211,7 +211,7 @@ if [[ "$judge" != "none" ]]; then
   # agy display model: read from the SAME profile factcheck_findings.sh reads,
   # so a future antigravity model bump doesn't leave this pass pinned stale
   # (glm 5.3, PR #64 rationale, reapplied here).
-  _judge_profile="$(cd "$(dirname "$0")/.." && pwd)/references/reviewer_profiles.json"
+  _judge_profile="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)/references/reviewer_profiles.json"
   agy_judge_model=""
   if [[ -f "$_judge_profile" ]]; then
     agy_judge_model="$(jq -r '.antigravity.model // empty' "$_judge_profile" 2>/dev/null)"

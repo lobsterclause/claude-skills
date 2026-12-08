@@ -82,7 +82,7 @@ done
 command -v jq >/dev/null 2>&1 || { echo "select_roster: jq required" >&2; exit 1; }
 [[ -z "$seed" ]] && seed=$(( (RANDOM << 15) | RANDOM ))
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 
 # Shared with detect_reviewers.sh and run_reviewers.sh. This file used to carry
 # only the ~/.local/bin half, so `command -v codex` below missed an nvm-installed

@@ -72,7 +72,7 @@
 
 set -uo pipefail
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=lib_project_namespace.sh
 source "$script_dir/lib_project_namespace.sh"
 
@@ -152,7 +152,7 @@ total_n="$(jq '.findings | length' "$out")"
 echo "fingerprint: $total_n finding(s) assigned stable ids" >&2
 
 if [[ -n "$emit_events_run_id" ]]; then
-  script_dir="$(cd "$(dirname "$0")" && pwd)"
+  script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
   while IFS= read -r f; do
     fid="$(jq -r '.id' <<<"$f")"
     severity="$(jq -r '.severity // ""' <<<"$f")"

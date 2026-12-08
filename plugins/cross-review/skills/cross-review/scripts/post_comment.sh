@@ -276,7 +276,7 @@ case "$mode" in
     # The set of real reviewer names, from the profile. Empty when jq or the
     # profile is unavailable, in which case the suffix skips above still apply.
     known_reviewers=""
-    _kr_profile="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/references/reviewer_profiles.json"
+    _kr_profile="$(CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null && pwd)/references/reviewer_profiles.json"
     if command -v jq >/dev/null 2>&1 && [[ -f "$_kr_profile" ]]; then
       known_reviewers="$(jq -r 'to_entries[] | select(.value | type == "object") | select(.key | startswith("_") | not) | .key' "$_kr_profile" 2>/dev/null | tr '\n' ' ')"
     fi

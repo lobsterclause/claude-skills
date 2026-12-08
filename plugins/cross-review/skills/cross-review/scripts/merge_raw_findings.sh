@@ -84,7 +84,7 @@ if [[ -n "$repo_root" ]]; then
   # the same "path:" namespace (antigravity + gemini-pro, PR #131 review)
   [[ -d "$repo_root" && -x "$repo_root" ]] || { echo "merge_raw_findings: --repo-root is not an enterable directory: $repo_root" >&2; exit 2; }
   # shellcheck source=lib_project_namespace.sh
-  source "$(cd "$(dirname "$0")" && pwd)/lib_project_namespace.sh"
+  source "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/lib_project_namespace.sh"
   project="$(derive_project "$repo_root")"
 fi
 
@@ -245,7 +245,7 @@ if [[ -n "$emit_events_run_id" ]]; then
   if [[ "$sha1_available" != "true" ]]; then
     echo "WARN: merge_raw_findings: no sha1 tool found (need shasum, sha1sum, or openssl) — skipping duplicate_merged event detection" >&2
   elif [[ -s "$dup_track" ]]; then
-    script_dir="$(cd "$(dirname "$0")" && pwd)"
+    script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
     dup_events="$(jq -c -s '
       reduce .[] as $e (
         {seen: {}, events: []};

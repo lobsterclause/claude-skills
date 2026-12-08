@@ -164,12 +164,13 @@ echo "── default windows: pre-ladder rows stay out of the baseline; by effor
 WRL="$TMP/windows.jsonl"
 {
   echo '{"ts":"2026-08-15T00:00:00Z","pass":1,"verdict":"CLEAN","reviewers":{"codex":{"findings_total":0}}}'
+  echo '{"ts":"2026-11-25T00:00:00Z","pass":2,"verdict":"CLEAN","reviewers":{"codex":{"findings_total":0}}}'
   echo '{"ts":"2026-10-01T00:00:00Z","pass":1,"verdict":"CLEAN","reviewers":{"codex":{"findings_total":0}}}'
-  echo '{"ts":"2026-11-23T00:00:00Z","pass":2,"verdict":"FIXES_APPLIED","reviewers":{"codex":{"findings_total":2,"effort":"high","effort_source":"escalated_on_findings"}}}'
-  echo '{"ts":"2026-11-23T01:00:00Z","pass":2,"verdict":"CLEAN","reviewers":{"codex":{"findings_total":0,"effort":"medium","effort_source":"config"}}}'
+  echo '{"ts":"2026-12-09T00:00:00Z","pass":2,"verdict":"FIXES_APPLIED","reviewers":{"codex":{"findings_total":2,"effort":"high","effort_source":"escalated_on_findings"}}}'
+  echo '{"ts":"2026-12-09T01:00:00Z","pass":2,"verdict":"CLEAN","reviewers":{"codex":{"findings_total":0,"effort":"medium","effort_source":"config"}}}'
 } >"$WRL"
 wout="$(bash "$M" --runlog "$WRL" 2>&1)"
-if grep -q "before: 1 codex runs (2026-09-01 .. 2026-11-22)" <<<"$wout"; then ok "default before window starts at LADDER_LIVE"
+if grep -q "before: 2 codex runs (2026-09-01 .. 2026-12-08)" <<<"$wout"; then ok "default before window runs LADDER_LIVE .. PASS_KEY_FIXED (pre-#260 rows stay in the baseline)"
 else bad "default before window: $(grep before: <<<"$wout")"; fi
 if grep -q "escalated_on_findings: n=1  findings/run=2" <<<"$wout" && grep -q "config: n=1  findings/run=0" <<<"$wout"
 then ok "after-window pass 2+ split by effort_source"; else bad "by effort_source missing"; fi
@@ -180,8 +181,8 @@ else bad "explicit --since window: $(grep before: <<<"$wout")"; fi
 echo "── a skipped codex seat is not a codex run ──"
 SRL="$TMP/skipped.jsonl"
 {
-  echo '{"ts":"2026-11-23T00:00:00Z","pass":2,"verdict":"CLEAN","reviewers":{"codex":{"status":"skipped"}}}'
-  echo '{"ts":"2026-11-23T01:00:00Z","pass":2,"verdict":"FIXES_APPLIED","reviewers":{"codex":{"findings_total":1,"effort":"medium","effort_source":"config"}}}'
+  echo '{"ts":"2026-12-09T00:00:00Z","pass":2,"verdict":"CLEAN","reviewers":{"codex":{"status":"skipped"}}}'
+  echo '{"ts":"2026-12-09T01:00:00Z","pass":2,"verdict":"FIXES_APPLIED","reviewers":{"codex":{"findings_total":1,"effort":"medium","effort_source":"config"}}}'
 } >"$SRL"
 sout="$(bash "$M" --runlog "$SRL" 2>&1)"
 if grep -q "after: 1 codex runs" <<<"$sout" && ! grep -q "unrecorded: n=" <<<"$sout"; then ok "skipped seat excluded from counts and the effort_source breakdown"

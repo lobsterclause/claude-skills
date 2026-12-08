@@ -77,7 +77,7 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 
-skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+skill_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 if [[ -n "$runlog_override" ]]; then
   runlog="$runlog_override"
 else

@@ -83,7 +83,7 @@ fi
 
 # CROSS_REVIEW_FINDING_EVENTS override exists for the fixture tests —
 # production callers never set it (mirrors CROSS_REVIEW_RUNLOG).
-ledger="${CROSS_REVIEW_FINDING_EVENTS:-$(cd "$(dirname "$0")/.." && pwd)/finding_events.jsonl}"
+ledger="${CROSS_REVIEW_FINDING_EVENTS:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)/finding_events.jsonl}"
 
 ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 

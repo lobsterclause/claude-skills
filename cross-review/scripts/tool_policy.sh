@@ -69,7 +69,7 @@
 
 set -uo pipefail
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=lib_tool_loop.sh
 source "$script_dir/lib_tool_loop.sh"
 
