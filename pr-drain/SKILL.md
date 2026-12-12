@@ -25,6 +25,10 @@ zero incidents; every rule below earns its place by a specific failure it preven
   `PR_DRAIN_DRY_RUN=1` for every script call and NEVER run push / merge / issue-edit /
   comment commands — print what each would be instead.
 
+## Hand-off from issue-drain
+
+A unit that issue-drain parked at the review gate cannot be resumed: `parked` is terminal in its state log, and a new issue-drain intake skips any issue that has an open PR. Drain those PRs here instead. Create the checklist issue from the parked PRs, fix the findings in detached worktrees, and merge serially. Per-PR notes on what the unit left open come from the unit's `result.json` and the PR's review comments. (2026-12-10: four parked PRs drained in one session this way.)
+
 ## Architecture: run inline
 
 You do all three jobs — orchestrate, review, fix. Context stays hot across PRs
@@ -454,6 +458,37 @@ self-approving to unblock itself defeats the control it encodes. Recovery needs
 a NEW event after labeling (`git commit --allow-empty`); a plain re-run replays
 the frozen payload and cannot see the label. Read the failing STEP NAME before
 the duration, and the duration before the logs.
+
+**Verify once, after the review settles, when findings are likely.** A homelab
+verify takes about ten minutes and covers one exact commit. On kindred-mama-ai #5129
+(2026-12-12) three verifies ran for one push, because each started beside a review
+pass that then changed the commit. For a hook, gate or CI PR, where a clean first pass
+is rare, run the covering test files locally during the fix rounds and start the full
+verify only when a pass comes back clean. Never kill a superseded remote verify to
+save time: the container keeps running on the box, and the next one overlaps it.
+
+**A gate that tests the working copy is asked, round after round, how the working
+copy can differ from the pushed commit.** #5129's pre-push check drew that question
+seven times: uncommitted edits, untracked files, assume-unchanged and skip-worktree
+flags, HEAD moving during earlier stages, an input outside the scanned directory,
+edits made while the test ran, an ignored local file. Each was real. List the
+members of the class yourself before the first review (index flags, HEAD, ignore
+rules, every file the test opens, the window while it runs), or decide up front to
+test an isolated checkout of the commit. This is the "fixing one bound" rule above,
+applied to hooks.
+
+**Split the gate out of a content PR when the gate is what keeps drawing findings.**
+#5026 (a generated document plus the hook that checks it) went eleven passes, nearly
+all on the hook. Split into the document (merged the same day) and #5129 (the hook),
+the content stopped waiting on the gate. Ask the owner before splitting someone's PR.
+
+**A generated-file gate goes red under an open PR when the base changes its inputs.**
+CI tests the merge ref, so the red needs a base merge plus regeneration; a verify of
+the pre-merge commit proves nothing about it. After `gh pr update-branch`, when the
+base touched the PR's own files, `git patch-id --stable` of the PR diff before and
+after is a cheap extra proof beside the merge-tree check. A local `git merge` in a
+kindred-mama-ai worktree also runs the post-merge hook's full test run on the Mac;
+prefer `update-branch`.
 
 **A background chain must gate its push on the verify EXIT STATUS.** `pnpm verify |
 tail | grep passed` keeps going when verify fails — one chain pushed an unverified
