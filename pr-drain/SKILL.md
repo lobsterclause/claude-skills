@@ -459,6 +459,20 @@ a NEW event after labeling (`git commit --allow-empty`); a plain re-run replays
 the frozen payload and cannot see the label. Read the failing STEP NAME before
 the duration, and the duration before the logs.
 
+**When a PR waits on an approval label, read the gate's rules before handing off.**
+Three checks, from a drain on 2026-12-15 where one PR waited on a label:
+1. The label exists (`gh label list`). A gate can ship before anyone creates its label,
+   and then the person you asked has nothing to apply.
+2. What the label covers. Some gates approve one head, so a label added before
+   `gh pr update-branch` is void. Update the branch first, read the gated diff at the
+   new head, then label.
+3. Who may apply it: some gates refuse the PR's author or a bot. You apply it only when
+   the user tells you to in chat for this PR, and a PR comment says so. Post that comment
+   after reading the label back, not before.
+
+**Run the repo's security scanner on the files you changed before pushing a fix,
+test fixtures included.** A `<script>` literal in a test file cost a full CI cycle.
+
 **Verify once, after the review settles, when findings are likely.** A homelab
 verify takes about ten minutes and covers one exact commit. On kindred-mama-ai #5129
 (2026-12-12) three verifies ran for one push, because each started beside a review
