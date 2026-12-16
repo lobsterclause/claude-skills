@@ -32,6 +32,9 @@
 #   kimi CLI's managed provider), which is flat-rate like the GLM Coding Plan,
 #   so it is a fixed baseline again alongside glm-coding.
 #   `CROSS_REVIEW_KIMI_BASELINE=0` takes it back out.
+#   PAUSED BY DATE: while the clock is before CR_KIMI_PAUSED_UNTIL (below) an
+#   unset flag means OFF; from that moment it means ON again, with nothing to
+#   run or remember. An explicit CROSS_REVIEW_KIMI_BASELINE wins either way.
 #
 # CROSS_REVIEW_OPENROUTER     (default 0 -- OFF)
 #   The whole OpenRouter implementation: the 15-seat rotation pool (glm,
@@ -76,8 +79,30 @@ cr_glm_baseline_on() {
   local v; v="$(cr_flag CROSS_REVIEW_GLM_BASELINE 1)" || exit 2
   [[ "$v" == 1 ]]
 }
+
+# CR_KIMI_PAUSED_UNTIL: the epoch second the kimi baseline comes back by itself.
+# The subscription's monthly limit was spent on 2026-12-16 and resets at
+# 2026-12-25T00:00:00Z (the kimi usage endpoint). Until then the seat can only
+# fail, in every round. 1798156500 is 2026-12-24T23:55:00Z, five minutes before
+# the reset. To pause again, set a new epoch; a past one pauses nothing.
+# CROSS_REVIEW_KIMI_PAUSED_UNTIL overrides it (0 = not paused), and a value that
+# is not a plain number is a hard error, like any other malformed flag here.
+CR_KIMI_PAUSED_UNTIL=1798156500
+
+cr_kimi_paused() {
+  local until="${CROSS_REVIEW_KIMI_PAUSED_UNTIL:-$CR_KIMI_PAUSED_UNTIL}"
+  if [[ ! "$until" =~ ^(0|[1-9][0-9]{0,11})$ ]]; then
+    echo "cross-review: CROSS_REVIEW_KIMI_PAUSED_UNTIL must be an epoch second (0 = not paused) — got '$until'" >&2
+    exit 2
+  fi
+  [[ "$(date +%s)" -lt "$until" ]]
+}
+
 cr_kimi_baseline_on() {
-  local v; v="$(cr_flag CROSS_REVIEW_KIMI_BASELINE 1)" || exit 2
+  local v dflt=1
+  # Asked only when the flag is unset: an explicit choice ignores the pause.
+  if [[ -z "${CROSS_REVIEW_KIMI_BASELINE:-}" ]] && cr_kimi_paused; then dflt=0; fi
+  v="$(cr_flag CROSS_REVIEW_KIMI_BASELINE "$dflt")" || exit 2
   [[ "$v" == 1 ]]
 }
 cr_openrouter_on() {
@@ -154,3 +179,12 @@ cr_flags_json() {
     "$(cr_kimi_baseline_on && echo true || echo false)" \
     "$(cr_openrouter_on    && echo true || echo false)"
 }
+
+# Resolve every flag once in the shell that sources this file, so a malformed
+# value stops the script here. The predicates exit 2, but most callers read them
+# through $(...), where that ends only the subshell: `for b in
+# $(cr_baseline_names)` then loops over nothing and the script carries on with
+# no baselines at all (#267 review).
+cr_glm_baseline_on  || :
+cr_kimi_baseline_on || :
+cr_openrouter_on    || :
