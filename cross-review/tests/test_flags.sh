@@ -49,6 +49,9 @@ command -v jq >/dev/null 2>&1 || { echo "jq required to run these tests" >&2; ex
 # the parent suite exports the legacy fleet, and a case that forgot to set its
 # own flag would silently test the parent's choice instead of its own.
 unset CROSS_REVIEW_GLM_BASELINE CROSS_REVIEW_KIMI_BASELINE CROSS_REVIEW_OPENROUTER
+# The shipped pause date must not decide what the default-fleet cases below see,
+# or they would change result on the day it passes. The pause has its own block.
+export CROSS_REVIEW_KIMI_PAUSED_UNTIL=0
 export CROSS_REVIEW_TOOL_MODE=off
 
 # ── PATH shims + sandbox HOME (same reasoning as run_tests.sh) ───────────────
@@ -92,6 +95,32 @@ assert_eq "the old fleet is one flag pair away" \
   "$(CROSS_REVIEW_GLM_BASELINE=0 CROSS_REVIEW_KIMI_BASELINE=1 cr_baseline_names)" "codex kimi"
 assert_eq "flag state is stampable as JSON" \
   "$(cr_flags_json | jq -c '[.glm_baseline, .kimi_baseline, .openrouter]')" "[true,true,false]"
+
+echo "── the dated kimi pause ──"
+NOW="$(date +%s)"
+assert_eq "before the date, an unset flag leaves kimi out" \
+  "$(CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW + 3600)) cr_baseline_names)" "codex glm-coding"
+assert_eq "once the date passes, kimi is back with nothing else changed" \
+  "$(CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW - 1)) cr_baseline_names)" "codex glm-coding kimi"
+assert_eq "an explicit =1 wins over the pause" \
+  "$(CROSS_REVIEW_KIMI_BASELINE=1 CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW + 3600)) cr_baseline_names)" "codex glm-coding kimi"
+assert_eq "an explicit =0 still holds after the date" \
+  "$(CROSS_REVIEW_KIMI_BASELINE=0 CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW - 1)) cr_baseline_names)" "codex glm-coding"
+# The shipped date itself, at its own boundary: `date` is shadowed in a subshell.
+assert_eq "shipped date: off one second before 2026-12-24T23:55:00Z" \
+  "$(unset CROSS_REVIEW_KIMI_PAUSED_UNTIL; date() { echo 1798156499; }; cr_baseline_names)" "codex glm-coding"
+assert_eq "shipped date: on at 2026-12-24T23:55:00Z" \
+  "$(unset CROSS_REVIEW_KIMI_PAUSED_UNTIL; date() { echo 1798156500; }; cr_baseline_names)" "codex glm-coding kimi"
+rc=0; PAUSE_ERR="$( (CROSS_REVIEW_KIMI_PAUSED_UNTIL=2026-12-25 cr_kimi_baseline_on) 2>&1 )" || rc=$?
+assert_eq "a malformed pause date exits 2" "$rc" "2"
+assert_contains "and says what it wants" "$PAUSE_ERR" "must be an epoch second"
+PAUSE_LOG="$T/pause-runlog.jsonl"; : >"$PAUSE_LOG"
+ROSTER_PAUSED="$(CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW + 3600)) CROSS_REVIEW_RUNLOG="$PAUSE_LOG" bash "$S/select_roster.sh" --seed 99 2>/dev/null)"
+assert_contains "a paused draw still has its other baselines" ",$ROSTER_PAUSED," ",glm-coding,"
+refute_contains "a paused draw has no kimi" ",$ROSTER_PAUSED," ",kimi,"
+rc=0; CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW + 3600)) CROSS_REVIEW_KIMI_CONFIG="$T/no-such-config.toml" \
+  bash "$S/detect_reviewers.sh" >/dev/null 2>&1 || rc=$?
+assert_eq "detection does not require kimi while it is paused" "$rc" "0"
 
 echo "── detect_reviewers.sh under the new defaults ──"
 DET="$(bash "$S/detect_reviewers.sh" 2>"$T/det.err")"; det_rc=$?

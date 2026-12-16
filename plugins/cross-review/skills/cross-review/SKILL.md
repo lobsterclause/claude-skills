@@ -12,7 +12,7 @@ Orchestrates a rotating fleet of external AI reviewers to review the current bra
 | Flag | Default | Effect |
 | --- | --- | --- |
 | `CROSS_REVIEW_GLM_BASELINE` | `1` (on) | `glm-coding` — GLM 5.3 on Gabriel's **GLM Coding Lite** plan, via Z.ai's coding endpoint — is a fixed baseline. |
-| `CROSS_REVIEW_KIMI_BASELINE` | `1` (on) | `kimi` — Kimi K3.1 Pro on Gabriel's **Kimi Code subscription**, via the kimi CLI's managed provider (alias `kimi-code/k3.1-pro`) — is a fixed baseline alongside `glm-coding`. On since 2026-11-18; set to `0` to take it out. |
+| `CROSS_REVIEW_KIMI_BASELINE` | `1` (on) | `kimi` — Kimi K3.1 Pro on Gabriel's **Kimi Code subscription**, via the kimi CLI's managed provider (alias `kimi-code/k3.1-pro`) — is a fixed baseline alongside `glm-coding`. On since 2026-11-18; set to `0` to take it out. **Paused until 2026-12-24T23:55Z:** the plan's monthly limit is spent, so while the flag is unset the seat is off, and it comes back by itself at that time (`CR_KIMI_PAUSED_UNTIL` in `lib_flags.sh`). `=1` overrides the pause. |
 | `CROSS_REVIEW_OPENROUTER` | `0` (off) | The **whole** OpenRouter implementation: the 15-seat rotation pool *and* the per-seat `or_fallback` rescue lane. |
 
 Why: the kimi CLI baseline was metered Moonshot spend (~$20/day at its worst, see `docs/investigation-cr-model-cost-2026-08-29.md`) and the Coding Plan is flat-rate, so `glm-coding` reviews every round at no marginal cost. On 2026-11-18 the `kimi` seat moved off that metered key onto the flat-rate Kimi Code subscription and became a default baseline again. The OpenRouter lane is off "for now" — paused, not deleted. Restoring the pre-2026-09-07 roster shape (the kimi seat's model is pinned in `reviewer_profiles.json`, not by a flag):
