@@ -121,6 +121,18 @@ refute_contains "a paused draw has no kimi" ",$ROSTER_PAUSED," ",kimi,"
 rc=0; CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW + 3600)) CROSS_REVIEW_KIMI_CONFIG="$T/no-such-config.toml" \
   bash "$S/detect_reviewers.sh" >/dev/null 2>&1 || rc=$?
 assert_eq "detection does not require kimi while it is paused" "$rc" "0"
+assert_eq "a paused kimi is not advertised as available" \
+  "$(CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW + 3600)) bash "$S/detect_reviewers.sh" 2>/dev/null | jq -r .kimi)" "false"
+assert_eq "the same machine advertises it once the pause is over" \
+  "$(CROSS_REVIEW_KIMI_PAUSED_UNTIL=$((NOW - 1)) bash "$S/detect_reviewers.sh" 2>/dev/null | jq -r .kimi)" "true"
+# Both scripts read cr_baseline_names inside `for ... in $(...)`, which drops the
+# exit status: a bad value used to leave them with no baselines and exit 0.
+for bad in CROSS_REVIEW_KIMI_PAUSED_UNTIL=2026-12-25 CROSS_REVIEW_KIMI_BASELINE=maybe CROSS_REVIEW_GLM_BASELINE=maybe; do
+  for entry in detect_reviewers.sh select_roster.sh; do
+    rc=0; env "$bad" CROSS_REVIEW_RUNLOG="$PAUSE_LOG" bash "$S/$entry" >/dev/null 2>&1 || rc=$?
+    assert_eq "$entry stops on $bad" "$rc" "2"
+  done
+done
 
 echo "── detect_reviewers.sh under the new defaults ──"
 DET="$(bash "$S/detect_reviewers.sh" 2>"$T/det.err")"; det_rc=$?

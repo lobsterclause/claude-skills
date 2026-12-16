@@ -179,3 +179,12 @@ cr_flags_json() {
     "$(cr_kimi_baseline_on && echo true || echo false)" \
     "$(cr_openrouter_on    && echo true || echo false)"
 }
+
+# Resolve every flag once in the shell that sources this file, so a malformed
+# value stops the script here. The predicates exit 2, but most callers read them
+# through $(...), where that ends only the subshell: `for b in
+# $(cr_baseline_names)` then loops over nothing and the script carries on with
+# no baselines at all (#267 review).
+cr_glm_baseline_on  || :
+cr_kimi_baseline_on || :
+cr_openrouter_on    || :

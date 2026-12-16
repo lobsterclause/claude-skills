@@ -112,8 +112,9 @@ if has agy; then
   fi
 fi
 # kimi: the binary alone is not enough -- the pinned subscription alias must be
-# in the kimi config too (cr_kimi_alias_ready, lib_flags.sh).
-if has kimi; then
+# in the kimi config too (cr_kimi_alias_ready, lib_flags.sh). Reported false
+# while the seat is off or paused, like glm-coding below.
+if cr_kimi_baseline_on && has kimi; then
   if cr_kimi_alias_ready; then
     kimi=true
   else
