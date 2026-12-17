@@ -12,6 +12,9 @@
 # functions-core/.vitest/ report failed `format (tracked)` twice). The log
 # prints a WARN naming every untracked path left out, inside submodules too.
 # RV_INCLUDE_UNTRACKED=1 ships untracked-not-ignored files as well.
+# Each run first removes verify folders on the box that are older than
+# RV_PRUNE_HOURS (default 6) and mounted by no running container
+# (rverify-prune.sh): a run whose local script died leaves its folder behind.
 #
 # Exit status is the remote verify's exit code (same N as the .out file), 93
 # if the log could not be opened, or 94 if the .out file could not be written.
@@ -48,6 +51,9 @@
 #  * Run at most two at once per host; firebird shares its cores with CI.
 set -u
 WT="$1"; N="$2"; HOSTK="$3"
+# Resolved before the `cd "$WT"` below, for rverify-prune.sh.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+PRUNE_HOURS="${RV_PRUNE_HOURS:-6}"
 OUTD="${RV_OUT_DIR:-$HOME/.pr-drain/wt}"; mkdir -p "$OUTD"
 # kma-verify:22-java = kma-verify:22 + JRE + pre-baked Firestore/PubSub emulator jars (FIREBASE_EMULATORS_PATH).
 # Rollback: RV_IMAGE=kma-verify:22. Dockerfile: ~/.pr-drain/img/Dockerfile.kma-verify-22-java (on boxes: ~/rv-img/).
@@ -76,6 +82,10 @@ if [ "${RV_BUILD_IMAGE:-0}" = 1 ]; then printf '%s\n' "$IMAGE_DOCKERFILE" | "${S
 # Every exit after this point writes the result a caller polls for. If that
 # write fails, exit 94: never report a result nobody can read.
 finish() { echo "verify exit=$1" > "$OUT" || { echo "cannot write $OUT"; exit 94; }; exit "$1"; }
+# At least 1: the age is all that guards a live run before its container
+# starts, and 0 would let a prune take a folder that is still being shipped.
+# Checked after the old .out is gone, so a caller never reads that as this run's.
+case "$PRUNE_HOURS" in *[!0-9]* | ?????* | 0*) echo "RV_PRUNE_HOURS must be a whole number of hours from 1 to 9999" >&2; finish 2;; esac
 # The block's output goes to $LOG, opened once on fd 3 (a second open of a
 # FIFO log can block forever). If it can't be opened, fail here with 93.
 exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
@@ -85,7 +95,18 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   # Which command this run is for. issue-drain's stamp-remote-pass reads it: a
   # run of one test file must not count as the full verify.
   echo "cmd=${RV_CMD:-pnpm verify}"
-  "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N; mkdir -p $D/w $D/tmp" || finish 98
+  # Remove what earlier runs left on the box when their local script died
+  # before its own cleanup (a session that ended, an ssh drop). It runs before
+  # setup, so a box too full for setup's mkdir still gets its space back; an
+  # old folder of this run's own name may go, and setup re-creates it. Best
+  # effort: a failed prune warns and the verify goes on. The age only has to
+  # outlast setup and shipping, because once a verify's container starts the
+  # prune skips its folder however old it is; 6 hours is far above both.
+  "${SSH[@]}" "bash -s -- $BASE $IMAGE $((PRUNE_HOURS * 60))" < "$SCRIPT_DIR/rverify-prune.sh" \
+    || echo "WARN: pruning old verify folders on $HOSTK failed; the verify goes on"
+  # Under the lock on $BASE, which the prune holds, so a prune that has
+  # judged an old folder of this name cannot remove it after it is re-created.
+  "${SSH[@]}" "mkdir -p $BASE && flock $BASE sh -c 'docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N; mkdir -p $D/w $D/tmp'" || finish 98
   # From here a local failure still removes what was set up on the box; the
   # cleanup's own status never replaces the failure code.
   fail_clean() { "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N" || true; finish "$1"; }

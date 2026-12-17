@@ -30,6 +30,10 @@
 # Pass-12: the box's own git setup, run locally on the shipped tree: an
 # empty submodule and force-tracked ignored files (red against d04df8c).
 #
+# Prune: the wiring cases fail 5 of 5 against f36105a (no prune); the
+# docker-ps-failure case was red until rverify-prune.sh set pipefail. Review
+# pass 1: prune-before-failed-setup and the re-created-folder case are red
+# against 1346f7b.
 # Usage: bash pr-drain/tests/remote-verify.test.sh   (exit 0 = all pass)
 set -u
 S=${PROBE_S:-"$(cd "$(dirname "$0")/../scripts" && pwd)"}
@@ -41,6 +45,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$T/xdg
 fail=0
 REAL_TAR=$(command -v tar); export REAL_TAR
 exists() { if [ -f "$1" ]; then echo 0; else echo 1; fi; }
+isdir() { if [ -d "$1" ]; then echo 0; else echo 1; fi; }
 check() { # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1 ($3)"; else echo "FAIL $1 expected $2 got $3"; fail=1; fi
 }
@@ -63,10 +68,14 @@ case "$cmd" in
     # EDIT_FILE: an edit made while the working copy streams.
     [ -n "${EDIT_FILE:-}" ] && echo edit >> "$EDIT_FILE"; exit $rc ;;
   *"git init -q"*) [ -n "${CMDLOG:-}" ] && printf '%s' "$cmd" > "$CMDLOG"; exit "$FAKE_RC" ;;
-  *"mkdir -p $"*|*"mkdir -p /"*) [ -n "${FAKE_SETUP_FAIL:-}" ] && exit 1; exit 0 ;;
+  *"mkdir -p $"*|*"mkdir -p /"*) [ -n "${SETUPLOG:-}" ] && echo "$cmd" > "$SETUPLOG"
+    [ -n "${FAKE_SETUP_FAIL:-}" ] && exit 1; exit 0 ;;
   *"rm -rf /b/"*) [ -n "${RMLOG:-}" ] && echo cleanup >> "$RMLOG"; exit 0 ;;
   *"cat > "*"/gitlinks") if [ -n "${GITLINKS:-}" ]; then cat > "$GITLINKS"; else cat >/dev/null; fi; exit 0 ;;
   *"docker build -q"*|*"tok.env"*) cat >/dev/null; exit 0 ;;
+  # The prune: record its arguments and the script it was sent.
+  *"bash -s -- "*) if [ -n "${PRUNELOG:-}" ]; then echo "$cmd" > "$PRUNELOG.args"; cat > "$PRUNELOG"; else cat >/dev/null; fi
+    [ -n "${FAKE_PRUNE_FAIL:-}" ] && exit 1; exit 0 ;;
   # Anything else is a remote command the tests don't know: fail loudly.
   *) echo "fake-ssh: unexpected command: $cmd" >&2; exit 60 ;;
 esac
@@ -339,5 +348,87 @@ git -C "$R17" config --unset submodule.vendor.ignore
 git -C "$R17" config diff.ignoreSubmodules all
 REPO="$R17" OUTDIR="$T/out50g" run 0 "$T/ship50g" >/dev/null
 check "diff.ignoreSubmodules=all: header counts the modified file" "host=firebird head=$H17 dirty=1" "$(sed -n 1p "$T/out50g/rverify-probe.log")"
+
+# Automatic cleanup of folders an earlier, cut-off run left on the box.
+OUTDIR="$T/out90" PRUNELOG="$T/prune90" run 0 "$T/ship90" >/dev/null; check "prune run: verify exits 0" 0 $?
+check "prune gets base, image and minutes" "bash -s -- /srv/ci/work/rverify kma-verify:22-java 360" "$(cat "$T/prune90.args")"
+cmp -s "$T/prune90" "$S/rverify-prune.sh"; check "prune is sent rverify-prune.sh" 0 $?
+OUTDIR="$T/out91" PRUNELOG="$T/prune91" RV_PRUNE_HOURS=2 run 0 "$T/ship91" >/dev/null
+check "RV_PRUNE_HOURS sets the age" "bash -s -- /srv/ci/work/rverify kma-verify:22-java 120" "$(cat "$T/prune91.args")"
+OUTDIR="$T/out92" FAKE_PRUNE_FAIL=1 run 0 "$T/ship92" >/dev/null; check "failed prune: verify still exits 0" 0 $?
+grep -q "WARN: pruning old verify folders on firebird failed" "$T/out92/rverify-probe.log"; check "failed prune is logged" 0 $?
+# The prune comes before setup, so a box too full for setup still gets it.
+OUTDIR="$T/out94" PRUNELOG="$T/prune94" FAKE_SETUP_FAIL=1 run 0 "$T/ship94" >/dev/null; check "setup failure exits 98" 98 $?
+check "prune ran before the failed setup" 0 "$(exists "$T/prune94.args")"
+OUTDIR="$T/out96" SETUPLOG="$T/setup96" run 0 "$T/ship96" >/dev/null
+check "setup runs under the box lock" "mkdir -p /srv/ci/work/rverify && flock /srv/ci/work/rverify sh -c 'docker run --rm -v /srv/ci/work/rverify:/b kma-verify:22-java rm -rf /b/probe; mkdir -p /srv/ci/work/rverify/probe/w /srv/ci/work/rverify/probe/tmp'" "$(cat "$T/setup96")"
+OUTDIR="$T/out97" RV_PRUNE_HOURS=0 run 0 "$T/ship97" 2>/dev/null; check "RV_PRUNE_HOURS=0 exits 2" 2 $?
+OUTDIR="$T/out95" RV_PRUNE_HOURS=99999 run 0 "$T/ship95" 2>/dev/null; check "oversized RV_PRUNE_HOURS exits 2" 2 $?
+mkdir -p "$T/out93"; echo "verify exit=0" > "$T/out93/rv-probe.out"
+OUTDIR="$T/out93" RV_PRUNE_HOURS=6h run 0 "$T/ship93" 2>/dev/null; check "bad RV_PRUNE_HOURS exits 2" 2 $?
+check "bad RV_PRUNE_HOURS replaces an old .out" "verify exit=2" "$(cat "$T/out93/rv-probe.out")"
+
+# rverify-prune.sh itself, run locally with a stub docker: `docker ps` lists
+# one container, `docker inspect` prints the mounts in $MOUNTS, `docker run`
+# does the rm -rf as the real image would.
+PB="$T/prunebox"; mkdir -p "$PB/bin" "$PB/base"
+cat > "$PB/bin/docker" <<'STUB'
+#!/bin/bash
+case "$1" in
+  ps) [ -n "${DOCKER_PS_FAIL:-}" ] && exit 1; echo c1 ;;
+  inspect) printf '%s\n' "$MOUNTS" ;;
+  # run: the in-container script runs locally with /b pointed at the volume.
+  run) shift; while [ "$1" != sh ]; do [ "$1" = -v ] && { shift; vol=${1%%:*}; }; shift; done
+    script=${3//\/b/$vol}; shift 3
+    [ -f "$PB/locked" ] || { echo "docker run without the lock" >&2; exit 71; }
+    sh -c "$script" "$@" ;;
+  *) exit 70 ;;
+esac
+STUB
+chmod +x "$PB/bin/docker"
+# flock (absent on macOS) records that the lock was taken; find can be made
+# to fail.
+# shellcheck disable=SC2016 # expands in the stub, not here
+printf '#!/bin/bash\ntouch "$PB/locked"\n' > "$PB/bin/flock"
+# shellcheck disable=SC2016
+printf '#!/bin/bash\n[ -n "${FIND_FAIL:-}" ] && exit 1\nexec /usr/bin/find "$@"\n' > "$PB/bin/find"
+chmod +x "$PB/bin/flock" "$PB/bin/find"
+export PB
+prune_case() { # mounts minutes
+  rm -rf "$PB/base" "$PB/locked"; mkdir -p "$PB/base/old" "$PB/base/live/w" "$PB/base/new" "$PB/base/odd name"
+  touch -t 202601010000 "$PB/base/old" "$PB/base/live" "$PB/base/odd name"
+  PATH="$PB/bin:$PATH" MOUNTS="$1" bash "$S/rverify-prune.sh" "$PB/base" img "$2"
+}
+prune_case "$PB/base/live" 360 >/dev/null; check "prune exits 0" 0 $?
+check "old folder removed" 1 "$(isdir "$PB/base/old")"
+check "old folder with a space removed" 1 "$(isdir "$PB/base/odd name")"
+check "mounted old folder kept" 0 "$(isdir "$PB/base/live")"
+check "new folder kept" 0 "$(isdir "$PB/base/new")"
+# Control: the same tree with nothing mounted loses the live folder too, so
+# the check above is the mount skip and not something else keeping it.
+prune_case "" 360 >/dev/null
+check "control: unmounted old folder removed" 1 "$(isdir "$PB/base/live")"
+# A mount of a subfolder protects its parent; a sibling name prefix does not.
+prune_case "$PB/base/live/w
+$PB/base/liveX" 360 >/dev/null
+check "mount of a subfolder keeps the folder" 0 "$(isdir "$PB/base/live")"
+prune_case "$PB/base/livefoo" 360 >/dev/null
+check "a mount whose name starts with the folder's does not keep it" 1 "$(isdir "$PB/base/live")"
+# The prune removes only under the box lock that setup also takes (the stub
+# docker refuses to run without it), and the lock file is not pruned.
+check "prune takes the lock before removing" 0 "$(exists "$PB/locked")"
+check "the lock leaves no file in the base dir" 1 "$(exists "$PB/base/.rv.lock")"
+# A failed listing is a failed prune, not "nothing to remove".
+rm -rf "$PB/base" "$PB/locked"; mkdir -p "$PB/base/old"; touch -t 202601010000 "$PB/base/old"
+PATH="$PB/bin:$PATH" FIND_FAIL=1 MOUNTS='' bash "$S/rverify-prune.sh" "$PB/base" img 360 2>/dev/null
+check "find failure exits 1" 1 $?
+check "find failure removes nothing" 0 "$(isdir "$PB/base/old")"
+PATH="$PB/bin:$PATH" MOUNTS='' bash "$S/rverify-prune.sh" "$PB/base" img 0 2>/dev/null
+check "prune refuses age 0" 2 $?
+# docker ps failing must remove nothing: no list, no proof a folder is free.
+rm -rf "$PB/base"; mkdir -p "$PB/base/old"; touch -t 202601010000 "$PB/base/old"
+PATH="$PB/bin:$PATH" DOCKER_PS_FAIL=1 MOUNTS='' bash "$S/rverify-prune.sh" "$PB/base" img 360 2>/dev/null
+check "docker ps failure exits 1" 1 $?
+check "docker ps failure removes nothing" 0 "$(isdir "$PB/base/old")"
 
 exit $fail
