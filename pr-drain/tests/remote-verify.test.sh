@@ -30,6 +30,8 @@
 # Pass-12: the box's own git setup, run locally on the shipped tree: an
 # empty submodule and force-tracked ignored files (red against d04df8c).
 #
+# Prune: the wiring cases fail 5 of 5 against f36105a (no prune); the
+# docker-ps-failure case was red until rverify-prune.sh set pipefail.
 # Usage: bash pr-drain/tests/remote-verify.test.sh   (exit 0 = all pass)
 set -u
 S=${PROBE_S:-"$(cd "$(dirname "$0")/../scripts" && pwd)"}
@@ -67,6 +69,9 @@ case "$cmd" in
   *"rm -rf /b/"*) [ -n "${RMLOG:-}" ] && echo cleanup >> "$RMLOG"; exit 0 ;;
   *"cat > "*"/gitlinks") if [ -n "${GITLINKS:-}" ]; then cat > "$GITLINKS"; else cat >/dev/null; fi; exit 0 ;;
   *"docker build -q"*|*"tok.env"*) cat >/dev/null; exit 0 ;;
+  # The prune: record its arguments and the script it was sent.
+  *"bash -s -- "*) if [ -n "${PRUNELOG:-}" ]; then echo "$cmd" > "$PRUNELOG.args"; cat > "$PRUNELOG"; else cat >/dev/null; fi
+    [ -n "${FAKE_PRUNE_FAIL:-}" ] && exit 1; exit 0 ;;
   # Anything else is a remote command the tests don't know: fail loudly.
   *) echo "fake-ssh: unexpected command: $cmd" >&2; exit 60 ;;
 esac
@@ -339,5 +344,56 @@ git -C "$R17" config --unset submodule.vendor.ignore
 git -C "$R17" config diff.ignoreSubmodules all
 REPO="$R17" OUTDIR="$T/out50g" run 0 "$T/ship50g" >/dev/null
 check "diff.ignoreSubmodules=all: header counts the modified file" "host=firebird head=$H17 dirty=1" "$(sed -n 1p "$T/out50g/rverify-probe.log")"
+
+# Automatic cleanup of folders an earlier, cut-off run left on the box.
+OUTDIR="$T/out90" PRUNELOG="$T/prune90" run 0 "$T/ship90" >/dev/null; check "prune run: verify exits 0" 0 $?
+check "prune gets base, image and minutes" "bash -s -- /srv/ci/work/rverify kma-verify:22-java 360" "$(cat "$T/prune90.args")"
+cmp -s "$T/prune90" "$S/rverify-prune.sh"; check "prune is sent rverify-prune.sh" 0 $?
+OUTDIR="$T/out91" PRUNELOG="$T/prune91" RV_PRUNE_HOURS=2 run 0 "$T/ship91" >/dev/null
+check "RV_PRUNE_HOURS sets the age" "bash -s -- /srv/ci/work/rverify kma-verify:22-java 120" "$(cat "$T/prune91.args")"
+OUTDIR="$T/out92" FAKE_PRUNE_FAIL=1 run 0 "$T/ship92" >/dev/null; check "failed prune: verify still exits 0" 0 $?
+grep -q "WARN: pruning old verify folders on firebird failed" "$T/out92/rverify-probe.log"; check "failed prune is logged" 0 $?
+OUTDIR="$T/out93" RV_PRUNE_HOURS=6h run 0 "$T/ship93" 2>/dev/null; check "bad RV_PRUNE_HOURS exits 2" 2 $?
+
+# rverify-prune.sh itself, run locally with a stub docker: `docker ps` lists
+# one container, `docker inspect` prints the mounts in $MOUNTS, `docker run`
+# does the rm -rf as the real image would.
+PB="$T/prunebox"; mkdir -p "$PB/bin" "$PB/base"
+cat > "$PB/bin/docker" <<'STUB'
+#!/bin/bash
+case "$1" in
+  ps) [ -n "${DOCKER_PS_FAIL:-}" ] && exit 1; echo c1 ;;
+  inspect) printf '%s\n' "$MOUNTS" ;;
+  run) shift; while [ "$1" != sh ]; do [ "$1" = -v ] && { shift; vol=${1%%:*}; }; shift; done
+    shift 2; shift; cd "$vol" && rm -rf -- "$@" ;;
+  *) exit 70 ;;
+esac
+STUB
+chmod +x "$PB/bin/docker"
+prune_case() { # mounts minutes
+  rm -rf "$PB/base"; mkdir -p "$PB/base/old" "$PB/base/live/w" "$PB/base/new" "$PB/base/odd name"
+  touch -t 202601010000 "$PB/base/old" "$PB/base/live" "$PB/base/odd name"
+  PATH="$PB/bin:$PATH" MOUNTS="$1" bash "$S/rverify-prune.sh" "$PB/base" img "$2"
+}
+prune_case "$PB/base/live" 360 >/dev/null; check "prune exits 0" 0 $?
+check "old folder removed" 1 "$(test -d "$PB/base/old"; echo $?)"
+check "old folder with a space removed" 1 "$(test -d "$PB/base/odd name"; echo $?)"
+check "mounted old folder kept" 0 "$(test -d "$PB/base/live"; echo $?)"
+check "new folder kept" 0 "$(test -d "$PB/base/new"; echo $?)"
+# Control: the same tree with nothing mounted loses the live folder too, so
+# the check above is the mount skip and not something else keeping it.
+prune_case "" 360 >/dev/null
+check "control: unmounted old folder removed" 1 "$(test -d "$PB/base/live"; echo $?)"
+# A mount of a subfolder protects its parent; a sibling name prefix does not.
+prune_case "$PB/base/live/w
+$PB/base/liveX" 360 >/dev/null
+check "mount of a subfolder keeps the folder" 0 "$(test -d "$PB/base/live"; echo $?)"
+prune_case "$PB/base/livefoo" 360 >/dev/null
+check "a mount whose name starts with the folder's does not keep it" 1 "$(test -d "$PB/base/live"; echo $?)"
+# docker ps failing must remove nothing: no list, no proof a folder is free.
+rm -rf "$PB/base"; mkdir -p "$PB/base/old"; touch -t 202601010000 "$PB/base/old"
+PATH="$PB/bin:$PATH" DOCKER_PS_FAIL=1 MOUNTS= bash "$S/rverify-prune.sh" "$PB/base" img 360 2>/dev/null
+check "docker ps failure exits 1" 1 $?
+check "docker ps failure removes nothing" 0 "$(test -d "$PB/base/old"; echo $?)"
 
 exit $fail

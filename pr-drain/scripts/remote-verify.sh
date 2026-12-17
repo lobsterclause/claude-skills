@@ -12,6 +12,9 @@
 # functions-core/.vitest/ report failed `format (tracked)` twice). The log
 # prints a WARN naming every untracked path left out, inside submodules too.
 # RV_INCLUDE_UNTRACKED=1 ships untracked-not-ignored files as well.
+# Each run first removes verify folders on the box that are older than
+# RV_PRUNE_HOURS (default 6) and mounted by no running container
+# (rverify-prune.sh): a run whose local script died leaves its folder behind.
 #
 # Exit status is the remote verify's exit code (same N as the .out file), 93
 # if the log could not be opened, or 94 if the .out file could not be written.
@@ -48,6 +51,10 @@
 #  * Run at most two at once per host; firebird shares its cores with CI.
 set -u
 WT="$1"; N="$2"; HOSTK="$3"
+# Resolved before the `cd "$WT"` below, for rverify-prune.sh.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+PRUNE_HOURS="${RV_PRUNE_HOURS:-6}"
+case "$PRUNE_HOURS" in '' | *[!0-9]*) echo "RV_PRUNE_HOURS must be a whole number of hours" >&2; exit 2;; esac
 OUTD="${RV_OUT_DIR:-$HOME/.pr-drain/wt}"; mkdir -p "$OUTD"
 # kma-verify:22-java = kma-verify:22 + JRE + pre-baked Firestore/PubSub emulator jars (FIREBASE_EMULATORS_PATH).
 # Rollback: RV_IMAGE=kma-verify:22. Dockerfile: ~/.pr-drain/img/Dockerfile.kma-verify-22-java (on boxes: ~/rv-img/).
@@ -86,6 +93,14 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   # run of one test file must not count as the full verify.
   echo "cmd=${RV_CMD:-pnpm verify}"
   "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N; mkdir -p $D/w $D/tmp" || finish 98
+  # Remove what earlier runs left on the box when their local script died
+  # before its own cleanup (a session that ended, an ssh drop). It runs after
+  # the mkdir, so this run's folder is new and never old enough to go. Best
+  # effort: a failed prune warns and the verify goes on. The age only has to
+  # outlast setup and shipping, because once a verify's container starts the
+  # prune skips its folder however old it is; 6 hours is far above both.
+  "${SSH[@]}" "bash -s -- $BASE $IMAGE $((10#$PRUNE_HOURS * 60))" < "$SCRIPT_DIR/rverify-prune.sh" \
+    || echo "WARN: pruning old verify folders on $HOSTK failed; the verify goes on"
   # From here a local failure still removes what was set up on the box; the
   # cleanup's own status never replaces the failure code.
   fail_clean() { "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N" || true; finish "$1"; }
