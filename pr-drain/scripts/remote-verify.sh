@@ -54,7 +54,7 @@ WT="$1"; N="$2"; HOSTK="$3"
 # Resolved before the `cd "$WT"` below, for rverify-prune.sh.
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PRUNE_HOURS="${RV_PRUNE_HOURS:-6}"
-case "$PRUNE_HOURS" in '' | *[!0-9]*) echo "RV_PRUNE_HOURS must be a whole number of hours" >&2; exit 2;; esac
+case "$PRUNE_HOURS" in '' | *[!0-9]* | ?????*) echo "RV_PRUNE_HOURS must be a whole number of hours" >&2; exit 2;; esac
 OUTD="${RV_OUT_DIR:-$HOME/.pr-drain/wt}"; mkdir -p "$OUTD"
 # kma-verify:22-java = kma-verify:22 + JRE + pre-baked Firestore/PubSub emulator jars (FIREBASE_EMULATORS_PATH).
 # Rollback: RV_IMAGE=kma-verify:22. Dockerfile: ~/.pr-drain/img/Dockerfile.kma-verify-22-java (on boxes: ~/rv-img/).
@@ -92,15 +92,16 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   # Which command this run is for. issue-drain's stamp-remote-pass reads it: a
   # run of one test file must not count as the full verify.
   echo "cmd=${RV_CMD:-pnpm verify}"
-  "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N; mkdir -p $D/w $D/tmp" || finish 98
   # Remove what earlier runs left on the box when their local script died
-  # before its own cleanup (a session that ended, an ssh drop). It runs after
-  # the mkdir, so this run's folder is new and never old enough to go. Best
+  # before its own cleanup (a session that ended, an ssh drop). It runs before
+  # setup, so a box too full for setup's mkdir still gets its space back; an
+  # old folder of this run's own name may go, and setup re-creates it. Best
   # effort: a failed prune warns and the verify goes on. The age only has to
   # outlast setup and shipping, because once a verify's container starts the
   # prune skips its folder however old it is; 6 hours is far above both.
   "${SSH[@]}" "bash -s -- $BASE $IMAGE $((10#$PRUNE_HOURS * 60))" < "$SCRIPT_DIR/rverify-prune.sh" \
     || echo "WARN: pruning old verify folders on $HOSTK failed; the verify goes on"
+  "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N; mkdir -p $D/w $D/tmp" || finish 98
   # From here a local failure still removes what was set up on the box; the
   # cleanup's own status never replaces the failure code.
   fail_clean() { "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N" || true; finish "$1"; }
