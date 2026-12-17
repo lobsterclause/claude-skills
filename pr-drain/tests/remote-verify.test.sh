@@ -361,10 +361,12 @@ grep -q "WARN: pruning old verify folders on firebird failed" "$T/out92/rverify-
 OUTDIR="$T/out94" PRUNELOG="$T/prune94" FAKE_SETUP_FAIL=1 run 0 "$T/ship94" >/dev/null; check "setup failure exits 98" 98 $?
 check "prune ran before the failed setup" 0 "$(exists "$T/prune94.args")"
 OUTDIR="$T/out96" SETUPLOG="$T/setup96" run 0 "$T/ship96" >/dev/null
-check "setup runs under the box lock" "mkdir -p /srv/ci/work/rverify && flock /srv/ci/work/rverify/.rv.lock sh -c 'docker run --rm -v /srv/ci/work/rverify:/b kma-verify:22-java rm -rf /b/probe; mkdir -p /srv/ci/work/rverify/probe/w /srv/ci/work/rverify/probe/tmp'" "$(cat "$T/setup96")"
+check "setup runs under the box lock" "mkdir -p /srv/ci/work/rverify && flock /srv/ci/work/rverify sh -c 'docker run --rm -v /srv/ci/work/rverify:/b kma-verify:22-java rm -rf /b/probe; mkdir -p /srv/ci/work/rverify/probe/w /srv/ci/work/rverify/probe/tmp'" "$(cat "$T/setup96")"
 OUTDIR="$T/out97" RV_PRUNE_HOURS=0 run 0 "$T/ship97" 2>/dev/null; check "RV_PRUNE_HOURS=0 exits 2" 2 $?
 OUTDIR="$T/out95" RV_PRUNE_HOURS=99999 run 0 "$T/ship95" 2>/dev/null; check "oversized RV_PRUNE_HOURS exits 2" 2 $?
+mkdir -p "$T/out93"; echo "verify exit=0" > "$T/out93/rv-probe.out"
 OUTDIR="$T/out93" RV_PRUNE_HOURS=6h run 0 "$T/ship93" 2>/dev/null; check "bad RV_PRUNE_HOURS exits 2" 2 $?
+check "bad RV_PRUNE_HOURS replaces an old .out" "verify exit=2" "$(cat "$T/out93/rv-probe.out")"
 
 # rverify-prune.sh itself, run locally with a stub docker: `docker ps` lists
 # one container, `docker inspect` prints the mounts in $MOUNTS, `docker run`
@@ -415,7 +417,7 @@ check "a mount whose name starts with the folder's does not keep it" 1 "$(isdir 
 # The prune removes only under the box lock that setup also takes (the stub
 # docker refuses to run without it), and the lock file is not pruned.
 check "prune takes the lock before removing" 0 "$(exists "$PB/locked")"
-check "lock file is in the base dir" 0 "$(exists "$PB/base/.rv.lock")"
+check "the lock leaves no file in the base dir" 1 "$(exists "$PB/base/.rv.lock")"
 # A failed listing is a failed prune, not "nothing to remove".
 rm -rf "$PB/base" "$PB/locked"; mkdir -p "$PB/base/old"; touch -t 202601010000 "$PB/base/old"
 PATH="$PB/bin:$PATH" FIND_FAIL=1 MOUNTS='' bash "$S/rverify-prune.sh" "$PB/base" img 360 2>/dev/null

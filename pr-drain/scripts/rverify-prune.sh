@@ -16,7 +16,7 @@
 #  - it is older than <minutes>. That covers the only unmounted part of a live
 #    run: setup and shipping the tree, before the container starts. Setup
 #    re-creates the folder, so its age starts there.
-# The whole prune holds <base>/.rv.lock, which remote-verify.sh's setup also
+# The whole prune holds a lock on <base>, which remote-verify.sh's setup also
 # takes around its rm and mkdir. So a run cannot re-create a folder between
 # the age check and the removal; once it has, the folder is new and stays.
 # Removal runs in <image> as root, because a run can leave root-owned files.
@@ -24,7 +24,9 @@ set -u -o pipefail
 base=$1 image=$2 minutes=$3
 [ -d "$base" ] || exit 0
 command -v flock >/dev/null || { echo "rverify-prune: no flock on this box; nothing removed" >&2; exit 1; }
-if ! { exec 9>> "$base/.rv.lock" && flock 9; }; then echo "rverify-prune: cannot take $base/.rv.lock" >&2; exit 1; fi
+# The lock is on <base> itself, not a file in it, so taking it needs no free
+# space: a full disk is when the prune matters most.
+if ! { exec 9< "$base" && flock 9; }; then echo "rverify-prune: cannot lock $base" >&2; exit 1; fi
 case "$minutes" in '' | *[!0-9]* | ?????????* | 0*) echo "rverify-prune: bad age '$minutes'" >&2; exit 2 ;; esac
 
 mounted=$(docker ps -q | xargs -r docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}') ||
