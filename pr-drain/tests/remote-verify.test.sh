@@ -68,7 +68,8 @@ case "$cmd" in
     # EDIT_FILE: an edit made while the working copy streams.
     [ -n "${EDIT_FILE:-}" ] && echo edit >> "$EDIT_FILE"; exit $rc ;;
   *"git init -q"*) [ -n "${CMDLOG:-}" ] && printf '%s' "$cmd" > "$CMDLOG"; exit "$FAKE_RC" ;;
-  *"mkdir -p $"*|*"mkdir -p /"*) [ -n "${FAKE_SETUP_FAIL:-}" ] && exit 1; exit 0 ;;
+  *"mkdir -p $"*|*"mkdir -p /"*) [ -n "${SETUPLOG:-}" ] && echo "$cmd" > "$SETUPLOG"
+    [ -n "${FAKE_SETUP_FAIL:-}" ] && exit 1; exit 0 ;;
   *"rm -rf /b/"*) [ -n "${RMLOG:-}" ] && echo cleanup >> "$RMLOG"; exit 0 ;;
   *"cat > "*"/gitlinks") if [ -n "${GITLINKS:-}" ]; then cat > "$GITLINKS"; else cat >/dev/null; fi; exit 0 ;;
   *"docker build -q"*|*"tok.env"*) cat >/dev/null; exit 0 ;;
@@ -359,6 +360,9 @@ grep -q "WARN: pruning old verify folders on firebird failed" "$T/out92/rverify-
 # The prune comes before setup, so a box too full for setup still gets it.
 OUTDIR="$T/out94" PRUNELOG="$T/prune94" FAKE_SETUP_FAIL=1 run 0 "$T/ship94" >/dev/null; check "setup failure exits 98" 98 $?
 check "prune ran before the failed setup" 0 "$(exists "$T/prune94.args")"
+OUTDIR="$T/out96" SETUPLOG="$T/setup96" run 0 "$T/ship96" >/dev/null
+check "setup runs under the box lock" "mkdir -p /srv/ci/work/rverify && flock /srv/ci/work/rverify/.rv.lock sh -c 'docker run --rm -v /srv/ci/work/rverify:/b kma-verify:22-java rm -rf /b/probe; mkdir -p /srv/ci/work/rverify/probe/w /srv/ci/work/rverify/probe/tmp'" "$(cat "$T/setup96")"
+OUTDIR="$T/out97" RV_PRUNE_HOURS=0 run 0 "$T/ship97" 2>/dev/null; check "RV_PRUNE_HOURS=0 exits 2" 2 $?
 OUTDIR="$T/out95" RV_PRUNE_HOURS=99999 run 0 "$T/ship95" 2>/dev/null; check "oversized RV_PRUNE_HOURS exits 2" 2 $?
 OUTDIR="$T/out93" RV_PRUNE_HOURS=6h run 0 "$T/ship93" 2>/dev/null; check "bad RV_PRUNE_HOURS exits 2" 2 $?
 
@@ -372,17 +376,24 @@ case "$1" in
   ps) [ -n "${DOCKER_PS_FAIL:-}" ] && exit 1; echo c1 ;;
   inspect) printf '%s\n' "$MOUNTS" ;;
   # run: the in-container script runs locally with /b pointed at the volume.
-  # RECLAIM names a folder a concurrent run re-creates just before removal.
   run) shift; while [ "$1" != sh ]; do [ "$1" = -v ] && { shift; vol=${1%%:*}; }; shift; done
     script=${3//\/b/$vol}; shift 3
-    [ -n "${RECLAIM:-}" ] && { rm -rf "${vol:?}/$RECLAIM"; mkdir -p "$vol/$RECLAIM"; }
+    [ -f "$PB/locked" ] || { echo "docker run without the lock" >&2; exit 71; }
     sh -c "$script" "$@" ;;
   *) exit 70 ;;
 esac
 STUB
 chmod +x "$PB/bin/docker"
+# flock (absent on macOS) records that the lock was taken; find can be made
+# to fail.
+# shellcheck disable=SC2016 # expands in the stub, not here
+printf '#!/bin/bash\ntouch "$PB/locked"\n' > "$PB/bin/flock"
+# shellcheck disable=SC2016
+printf '#!/bin/bash\n[ -n "${FIND_FAIL:-}" ] && exit 1\nexec /usr/bin/find "$@"\n' > "$PB/bin/find"
+chmod +x "$PB/bin/flock" "$PB/bin/find"
+export PB
 prune_case() { # mounts minutes
-  rm -rf "$PB/base"; mkdir -p "$PB/base/old" "$PB/base/live/w" "$PB/base/new" "$PB/base/odd name"
+  rm -rf "$PB/base" "$PB/locked"; mkdir -p "$PB/base/old" "$PB/base/live/w" "$PB/base/new" "$PB/base/odd name"
   touch -t 202601010000 "$PB/base/old" "$PB/base/live" "$PB/base/odd name"
   PATH="$PB/bin:$PATH" MOUNTS="$1" bash "$S/rverify-prune.sh" "$PB/base" img "$2"
 }
@@ -401,10 +412,17 @@ $PB/base/liveX" 360 >/dev/null
 check "mount of a subfolder keeps the folder" 0 "$(isdir "$PB/base/live")"
 prune_case "$PB/base/livefoo" 360 >/dev/null
 check "a mount whose name starts with the folder's does not keep it" 1 "$(isdir "$PB/base/live")"
-# A run that reuses a name between the listing and the removal keeps its folder.
-RECLAIM=old prune_case "" 360 >/dev/null
-check "a folder re-created before removal is kept" 0 "$(isdir "$PB/base/old")"
-check "the other old folders still go" 1 "$(isdir "$PB/base/odd name")"
+# The prune removes only under the box lock that setup also takes (the stub
+# docker refuses to run without it), and the lock file is not pruned.
+check "prune takes the lock before removing" 0 "$(exists "$PB/locked")"
+check "lock file is in the base dir" 0 "$(exists "$PB/base/.rv.lock")"
+# A failed listing is a failed prune, not "nothing to remove".
+rm -rf "$PB/base" "$PB/locked"; mkdir -p "$PB/base/old"; touch -t 202601010000 "$PB/base/old"
+PATH="$PB/bin:$PATH" FIND_FAIL=1 MOUNTS='' bash "$S/rverify-prune.sh" "$PB/base" img 360 2>/dev/null
+check "find failure exits 1" 1 $?
+check "find failure removes nothing" 0 "$(isdir "$PB/base/old")"
+PATH="$PB/bin:$PATH" MOUNTS='' bash "$S/rverify-prune.sh" "$PB/base" img 0 2>/dev/null
+check "prune refuses age 0" 2 $?
 # docker ps failing must remove nothing: no list, no proof a folder is free.
 rm -rf "$PB/base"; mkdir -p "$PB/base/old"; touch -t 202601010000 "$PB/base/old"
 PATH="$PB/bin:$PATH" DOCKER_PS_FAIL=1 MOUNTS='' bash "$S/rverify-prune.sh" "$PB/base" img 360 2>/dev/null

@@ -54,7 +54,9 @@ WT="$1"; N="$2"; HOSTK="$3"
 # Resolved before the `cd "$WT"` below, for rverify-prune.sh.
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PRUNE_HOURS="${RV_PRUNE_HOURS:-6}"
-case "$PRUNE_HOURS" in '' | *[!0-9]* | ?????*) echo "RV_PRUNE_HOURS must be a whole number of hours" >&2; exit 2;; esac
+# At least 1: the age is all that guards a live run before its container
+# starts, and 0 would let a prune take a folder that is still being shipped.
+case "$PRUNE_HOURS" in *[!0-9]* | ?????* | 0*) echo "RV_PRUNE_HOURS must be a whole number of hours from 1 to 9999" >&2; exit 2;; esac
 OUTD="${RV_OUT_DIR:-$HOME/.pr-drain/wt}"; mkdir -p "$OUTD"
 # kma-verify:22-java = kma-verify:22 + JRE + pre-baked Firestore/PubSub emulator jars (FIREBASE_EMULATORS_PATH).
 # Rollback: RV_IMAGE=kma-verify:22. Dockerfile: ~/.pr-drain/img/Dockerfile.kma-verify-22-java (on boxes: ~/rv-img/).
@@ -99,9 +101,11 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   # effort: a failed prune warns and the verify goes on. The age only has to
   # outlast setup and shipping, because once a verify's container starts the
   # prune skips its folder however old it is; 6 hours is far above both.
-  "${SSH[@]}" "bash -s -- $BASE $IMAGE $((10#$PRUNE_HOURS * 60))" < "$SCRIPT_DIR/rverify-prune.sh" \
+  "${SSH[@]}" "bash -s -- $BASE $IMAGE $((PRUNE_HOURS * 60))" < "$SCRIPT_DIR/rverify-prune.sh" \
     || echo "WARN: pruning old verify folders on $HOSTK failed; the verify goes on"
-  "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N; mkdir -p $D/w $D/tmp" || finish 98
+  # Under the box's .rv.lock, which the prune holds, so a prune that has
+  # judged an old folder of this name cannot remove it after it is re-created.
+  "${SSH[@]}" "mkdir -p $BASE && flock $BASE/.rv.lock sh -c 'docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N; mkdir -p $D/w $D/tmp'" || finish 98
   # From here a local failure still removes what was set up on the box; the
   # cleanup's own status never replaces the failure code.
   fail_clean() { "${SSH[@]}" "docker run --rm -v $BASE:/b $IMAGE rm -rf /b/$N" || true; finish "$1"; }
