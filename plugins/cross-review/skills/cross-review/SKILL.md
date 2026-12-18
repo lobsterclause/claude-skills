@@ -33,7 +33,7 @@ What forced the revision: on 2026-08-22 a round lost both baselines at once — 
 
 What the old policy was protecting, by its own note, was **honesty of the record** and the leaderboard's ability to notice a sick lane — not a technical constraint. Both survive here because the fallback is recorded rather than silent:
 
-- **Opt-in per seat**, in `reviewer_profiles.json`: `"or_fallback": {"enabled": true, "model": "openai/gpt-6.2-sol"}`. Per-seat and not global on purpose — a fallback moves the diff onto a US router the direct lane never involved, which is a fine trade for some repos and not others, so it is a visible decision made where model ids already live.
+- **Opt-in per seat**, in `reviewer_profiles.json`: `"or_fallback": {"enabled": true, "model": "openai/gpt-6.3-astra"}`. Per-seat and not global on purpose — a fallback moves the diff onto a US router the direct lane never involved, which is a fine trade for some repos and not others, so it is a visible decision made where model ids already live.
 - **The provider does not change.** `codex`-via-OpenRouter is still OpenAI and must never count as a second independent vote beside anything OpenAI. Nothing in the fallback touches `.provider`.
 - **The primary's failure is preserved**, at `<slug>.primary-failed.*`. Otherwise a permanently-broken lane looks healthy forever because the fallback keeps answering.
 - **The round is not scored as healthy.** `append_runlog.sh` classifies a fallback run as `status: "fallback"`, not `"ok"`, so `leaderboard.sh` reliability still drops and the seat is still visibly sick. Its findings keep their normal value credit.

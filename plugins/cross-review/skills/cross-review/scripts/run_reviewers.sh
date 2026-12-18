@@ -1376,7 +1376,7 @@ run_with_timeout() {
 #      2026-07-01 policy existed to prevent.
 #
 # Opt-in per seat, in reviewer_profiles.json:
-#     "or_fallback": { "enabled": true, "model": "openai/gpt-6.2-sol" }
+#     "or_fallback": { "enabled": true, "model": "openai/gpt-6.3-astra" }
 # Per-seat and not global on purpose: a fallback moves the diff onto a US
 # router that the direct lane did not involve. That is a fine trade for this
 # repo and possibly not for someone else's, so it is a visible decision made

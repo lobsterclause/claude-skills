@@ -5,9 +5,9 @@
   "codex": {
     "or_fallback": {
       "enabled": true,
-      "model": "openai/gpt-6.2-sol"
+      "model": "openai/gpt-6.3-astra"
     },
-    "cli_model": "gpt-6.2-sol",
+    "cli_model": "gpt-6.3-astra",
     "timeout_s": 900,
     "provider": "openai",
     "baseline": true,
