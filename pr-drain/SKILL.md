@@ -29,6 +29,8 @@ zero incidents; every rule below earns its place by a specific failure it preven
 
 A unit that issue-drain parked at the review gate cannot be resumed: `parked` is terminal in its state log, and a new issue-drain intake skips any issue that has an open PR. Drain those PRs here instead. Create the checklist issue from the parked PRs, fix the findings in detached worktrees, and merge serially. Per-PR notes on what the unit left open come from the unit's `result.json` and the PR's review comments. (2026-12-10: four parked PRs drained in one session this way.)
 
+Writing the result back to issue-drain does not work yet (issue-drain #109). `state record --unit <n> --state merged` refuses a unit that is `parked` or `blocked`, since those states are terminal, and it also refuses a unit that has no `units/<n>/` folder, which happens when the unit was parked before `unit-prepare` ran. `post-merge` then closes nothing. So put `Closes #<issue>` in the body of each hand-finished PR, and the merge closes the unit's issue. If a PR merges without one, ask the user before closing the issue: post a comment through `issue-drain gh-write comment`, then close it. (2026-12-17: U6 closed through `Closes`; U10 needed the manual close.)
+
 ## Architecture: run inline
 
 You do all three jobs — orchestrate, review, fix. Context stays hot across PRs
