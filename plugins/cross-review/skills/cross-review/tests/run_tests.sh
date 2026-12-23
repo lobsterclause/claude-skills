@@ -1675,7 +1675,7 @@ echo "── agy model detection survives the models-listing rename ──"
 det_home="$T/dethome"
 det_cache="$det_home/.cross-review/cache/agy_models.txt"
 mkdir -p "$(dirname "$det_cache")"
-for shape in "Gemini Hydrogen (XHigh)" "gemini-4-hydrogen-xhigh" "gemini-hydrogen-xhigh" $'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)'; do
+for shape in "Gemini Hydrogen (XHigh)" "gemini-4-hydrogen-xhigh" "GEMINI-4-HYDROGEN-XHIGH" "gemini-hydrogen-xhigh" $'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)'; do
   printf 'gemini-3.5-flash-high\n%s\n' "$shape" >"$det_cache"
   assert_eq "detect_reviewers sees gemini-pro in '$shape' listing" \
     "$(HOME="$det_home" PATH="$T/bin:$PATH" bash "$SKILL_DIR/scripts/detect_reviewers.sh" 2>/dev/null | jq -r '."gemini-pro"')" "true"
@@ -1700,6 +1700,10 @@ assert_eq "detect_reviewers does not offer gemini-pro when only its slugs, not i
   "$(HOME="$det_home" PATH="$T/bin:$PATH" CROSS_REVIEW_PROFILES_FILE="$T/old-names.json" bash "$SKILL_DIR/scripts/detect_reviewers.sh" 2>/dev/null | jq -r '."gemini-pro"')" "false"
 assert_eq "... and offers it with the current names against the same listing" \
   "$(HOME="$det_home" PATH="$T/bin:$PATH" bash "$SKILL_DIR/scripts/detect_reviewers.sh" 2>/dev/null | jq -r '."gemini-pro"')" "true"
+# A profile name that states a version must not match another version's slug.
+printf 'gemini-5-neon-xhigh\ngemini-5-hydrogen-xhigh\ngemini-5-hydrogen-high\ngemini-5-hydrogen-medium\n' >"$det_cache"
+assert_eq "detect_reviewers does not take a Gemini 5 slug for a 'Gemini 4' name" \
+  "$(HOME="$det_home" PATH="$T/bin:$PATH" CROSS_REVIEW_PROFILES_FILE="$T/old-names.json" bash "$SKILL_DIR/scripts/detect_reviewers.sh" 2>/dev/null | jq -r '."gemini-pro"')" "false"
 # Both scripts delegate the match to lib_agy_routes.sh, which derives the slug
 # shape from each routed display name (model names live only in the profile).
 assert_contains "select_roster delegates the match to the shared route matcher" \
