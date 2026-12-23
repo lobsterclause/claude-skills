@@ -3040,6 +3040,10 @@ $context_intro HARD CONSTRAINT: you are running headless with no interactive per
       failure_kind="agy_panic"
     elif [[ $rc -ne 0 && "$bytes" -eq 0 ]] && agy_model_unrecognized "$out/${slug}.stderr"; then
       failure_kind="model_unrecognized"
+      # A cached list that still names this model predates the rename. Drop it,
+      # or detection trusts it for the rest of its 6h TTL (#274 pass 1).
+      local models_cache="${CROSS_REVIEW_AGY_MODELS_CACHE:-$HOME/.cross-review/cache/agy_models.txt}"
+      if agy_model_listed "$models_cache" "$model"; then rm -f "$models_cache" 2>/dev/null || true; fi
       echo "$slug: agy does not recognise the model \"$model\" — it was renamed or dropped. Compare \`agy models\` with gemini-pro.routes in references/reviewer_profiles.json" >&2
     elif [[ "$bytes" -eq 0 ]] && agy_print_timeout "$out/${slug}.stderr"; then
       # agy hit its own --print-timeout. Report it as a timeout (it is one) so

@@ -1105,11 +1105,16 @@ printf 'error: invalid model selection (--model "X" --effort ""): model X is not
 exit 1
 SHIM
 chmod +x "$T/bin/agy"
-bash "$S/run_reviewers.sh" --base main --out "$T/o14b" --reviewers gemini-pro --timeout 60 >/dev/null 2>"$T/o14b.err" || true
+printf 'x\tGemini Neon (XHigh)\ny\tGemini Hydrogen (XHigh)\n' >"$T/o14b.models"
+CROSS_REVIEW_AGY_MODELS_CACHE="$T/o14b.models" bash "$S/run_reviewers.sh" --base main --out "$T/o14b" --reviewers gemini-pro --timeout 60 >/dev/null 2>"$T/o14b.err" || true
 assert_eq "a model name agy refuses stamps model_unrecognized" \
   "$(jq -r '.failure_kind' "$T/o14b/gemini-pro.meta.json")" "model_unrecognized"
 assert_contains "... says where to fix it" "$(cat "$T/o14b.err")" "reviewer_profiles.json"
 assert_eq "... and is not retried" "$(ls "$T/o14b"/gemini-pro.attempt2.* 2>/dev/null | wc -l | tr -d ' ')" "0"
+assert_eq "... and the cached list that still named it is dropped" "$([[ -e "$T/o14b.models" ]] && echo kept || echo dropped)" "dropped"
+printf 'x\tSome Other Model\n' >"$T/o14b.models"
+CROSS_REVIEW_AGY_MODELS_CACHE="$T/o14b.models" bash "$S/run_reviewers.sh" --base main --out "$T/o14b2" --reviewers gemini-pro --timeout 60 >/dev/null 2>&1 || true
+assert_eq "... while a list that did not name it is kept" "$([[ -e "$T/o14b.models" ]] && echo kept || echo dropped)" "kept"
 # agy's other model refusal is not a rename and keeps its own (null) reading.
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
