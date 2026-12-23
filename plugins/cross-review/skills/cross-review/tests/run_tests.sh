@@ -1660,7 +1660,7 @@ fi
 
 echo "── agy model detection survives the models-listing rename ──"
 # [pin: 2026-08-03 — agy 1.1.10 changed `agy models` from display names
-# ("Gemini Hydrogen (XHigh)") to slugs ("gemini-hydrogen-xhigh"). The detection
+# ("Gemini Hydrogen (XHigh)") to slugs ("gemini-4-hydrogen-xhigh"). The detection
 # grep matched only the old shape, so gemini-pro silently false-negatived out
 # of every roster while the lap itself was perfectly healthy. Both shapes must
 # match, in detect_reviewers.sh AND select_roster.sh.]
@@ -1670,7 +1670,7 @@ echo "── agy model detection survives the models-listing rename ──"
 det_home="$T/dethome"
 det_cache="$det_home/.cross-review/cache/agy_models.txt"
 mkdir -p "$(dirname "$det_cache")"
-for shape in "Gemini Hydrogen (XHigh)" "gemini-hydrogen-xhigh" $'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)'; do
+for shape in "Gemini Hydrogen (XHigh)" "gemini-4-hydrogen-xhigh" "gemini-hydrogen-xhigh" $'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)'; do
   printf 'gemini-3.5-flash-high\n%s\n' "$shape" >"$det_cache"
   assert_eq "detect_reviewers sees gemini-pro in '$shape' listing" \
     "$(HOME="$det_home" PATH="$T/bin:$PATH" bash "$SKILL_DIR/scripts/detect_reviewers.sh" 2>/dev/null | jq -r '."gemini-pro"')" "true"
@@ -1679,6 +1679,10 @@ done
 # not have been widened into "always true".
 printf 'gemini-3.5-flash-high\ngemini-3.6-flash-low\n' >"$det_cache"
 assert_eq "detect_reviewers reports gemini-pro false when no Pro model is listed" \
+  "$(HOME="$det_home" PATH="$T/bin:$PATH" bash "$SKILL_DIR/scripts/detect_reviewers.sh" 2>/dev/null | jq -r '."gemini-pro"')" "false"
+# A slug that only starts with a routed one is another model, version or not.
+printf 'gemini-4-hydrogen-xhigh-preview\ngemini-hydrogen-xhigh-preview\n' >"$det_cache"
+assert_eq "detect_reviewers does not take a -preview slug for the routed model" \
   "$(HOME="$det_home" PATH="$T/bin:$PATH" bash "$SKILL_DIR/scripts/detect_reviewers.sh" 2>/dev/null | jq -r '."gemini-pro"')" "false"
 # [pin: 2026-12-19, #273 — agy renamed the display names and kept the slugs. A
 # profile holding the OLD name derives the slug that is still listed, so the

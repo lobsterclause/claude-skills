@@ -12,7 +12,10 @@
 # agy renamed "Gemini 4 Neon (XHigh)" to "Gemini Neon (XHigh)" and kept the slug
 # gemini-4-neon-xhigh, so the derived slug still matched a name that
 # `agy --model` refused, and the seat was offered and failed every round (#273).
-# One-column listings are matched in both shapes. All case-insensitive.
+# One-column listings are matched in both shapes, and a slug also matches with
+# its version number left out: the display name lost the "4" that the slug
+# kept, and a slug-only listing has no display name to check against. All
+# case-insensitive.
 #
 #   agy_routes_listed <models-cache-file> <profiles-file>
 #     exit 0 when at least one routed model is listed; 1 otherwise (including
@@ -42,7 +45,10 @@ agy_model_listed() {
     esc="$(printf '%s' "$cand" | sed -E 's/[][\\.^$*+?(){}|\/-]/\\&/g')"
     grep -Eqi -- "(^|[^[:alnum:]_.-])${esc}($|[^[:alnum:]_.-])" "$cache" 2>/dev/null && return 0
   done
-  return 1
+  slug="$(sed -E 's/^gemini-[0-9][0-9.]*-/gemini-/' <<<"$slug")"
+  esc="$(printf '%s' "$slug" | sed -E 's/[][\\.^$*+?(){}|\/-]/\\&/g')"
+  grep -Eqi -- "(^|[^[:alnum:]_.-])${esc}($|[^[:alnum:]_.-])" \
+    <<<"$(sed -E 's/gemini-[0-9][0-9.]*-/gemini-/' "$cache" 2>/dev/null)"
 }
 
 agy_routes_listed() {
