@@ -40,10 +40,10 @@ Binary: `agy` (Google Antigravity CLI). Verify with `agy --version`. Install: `c
 >
 > | Route | `--model` display name |
 > |---|---|
-> | `neon:xhigh` (pass 1, diff of 80+ lines; trial to 2026-12-21) | `Gemini 4 Neon (XHigh)` |
-> | `hydrogen:xhigh` (pass 1, smaller diff) | `Gemini 4 Hydrogen (XHigh)` |
-> | `hydrogen:high` (pass 2) | `Gemini 4 Hydrogen (High)` |
-> | `hydrogen:medium` (pass 3+, the floor) | `Gemini 4 Hydrogen (Medium)` |
+> | `neon:xhigh` (pass 1, diff of 80+ lines; trial to 2026-12-21) | `Gemini Neon (XHigh)` |
+> | `hydrogen:xhigh` (pass 1, smaller diff) | `Gemini Hydrogen (XHigh)` |
+> | `hydrogen:high` (pass 2) | `Gemini Hydrogen (High)` |
+> | `hydrogen:medium` (pass 3+, the floor) | `Gemini Hydrogen (Medium)` |
 >
 > The table lives in `reviewer_profiles.json` (`gemini-pro.routes` / `.router`); default timeout 900s. `antigravity` (Gemini 3.8 Flash) was retired 2026-11-14. **Do not add agy's `--effort`:** probed 2026-11-14 on agy 1.5.9, `--model "Gemini 4 Hydrogen (Low)" --effort high` is rejected (`--effort is not supported for model`); the level is part of the display name.
 
@@ -51,7 +51,7 @@ Invocation used by this skill (see `run_agy_reviewer()`):
 
 ```bash
 agy \
-  --model "Gemini 4 Hydrogen (XHigh)" \
+  --model "Gemini Hydrogen (XHigh)" \
   --sandbox \
   --print-timeout <budget>s \
   --log-file <out>/<slug>.agy.log \
@@ -60,7 +60,7 @@ agy \
 
 Why these flags:
 
-- `--model "<exact display name>"` — pins the model. **The value MUST match an `agy models` display name string exactly** (e.g. `Gemini 4 Hydrogen (XHigh)`, *with* the parenthesized reasoning tier). On an unrecognized string, `agy` does **NOT error** — it silently falls back to its default (`Gemini 3.5 Flash`). Verified on `agy 1.0.9` (2026-06-18). This silent fallback is the single biggest footgun: a typo silently runs a different model with no warning. Run `agy models` to see the current valid strings; keep them in sync with `reviewer_profiles.json` `.model` and `.routes`.
+- `--model "<exact display name>"` — pins the model. **The value MUST match an `agy models` display name string exactly** (e.g. `Gemini Hydrogen (XHigh)`, *with* the parenthesized reasoning tier). On an unrecognized string, `agy` 1.6.1 exits 1 with `invalid model selection`, and the wrapper records `failure_kind: "model_unrecognized"` and does not retry. Older versions (verified on 1.0.9, 2026-06-18) silently served their default (`Gemini 3.5 Flash`) instead, which is why the wrapper still reads the resolved model back from the log. Google renames these: on 2026-12-19 "Gemini 4 Neon (XHigh)" became "Gemini Neon (XHigh)" while its slug stayed `gemini-4-neon-xhigh`. Run `agy models` to see the current valid strings; keep them in sync with `reviewer_profiles.json` `.model` and `.routes`.
 - `--sandbox` — enables terminal/shell sandbox restrictions (the closest thing `agy` has to a read-only mode). We also prompt-instruct "do not edit/write/commit" as a backstop.
 - `--print-timeout <dur>` — `agy`'s own in-CLI timeout (Go duration syntax, e.g. `600s`). Set just under the wrapper's `timeout` budget so `agy` exits cleanly and flushes partial output rather than being hard-killed mid-write.
 - `-p <prompt>` — non-interactive single-shot. Aliases: `--print`, `--prompt`. Without it, `agy` launches its agent TUI and blocks forever in a pipeline.

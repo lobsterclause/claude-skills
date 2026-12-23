@@ -80,7 +80,7 @@ write_agy_shim() {
   cat >"$T/bin/agy" <<SHIM
 #!/bin/sh
 if [ "\$1" = "models" ]; then
-  printf 'Gemini 3.5 Flash (High)\nGemini 4 Argon (High)\n'
+  printf 'Gemini 3.5 Flash (High)\nGemini Argon (High)\n'
   exit 0
 fi
 prev=""

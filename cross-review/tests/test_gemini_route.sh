@@ -25,7 +25,7 @@ if [ "$1" = "models" ]; then
   if [ -n "${AGY_MODELS_FAIL:-}" ]; then exit 1; fi
   if [ -n "${AGY_MODELS_EMPTY:-}" ]; then exit 0; fi
   if [ -n "${AGY_MODELS_OUT:-}" ]; then printf "$AGY_MODELS_OUT"; exit 0; fi
-  for l in Low Medium High XHigh; do for m in Argon Hydrogen Neon; do printf "x\tGemini 4 %s (%s)\n" "$m" "$l"; done; done; exit 0; fi
+  for l in Low Medium High XHigh; do for m in Argon Hydrogen Neon; do printf "x\tGemini %s (%s)\n" "$m" "$l"; done; done; exit 0; fi
 for a in "$@"; do printf '%s\n' "$a"; done >"$AGY_ARGV"
 printf "shim review: no findings\n"
 SHIM
@@ -43,10 +43,10 @@ FIX="$T/profiles.json"
 jq '.["gemini-pro"] |= (
       .router.small_diff_lines = 5
       | .router.pass1 = "argon:high"
-      | .model = "Gemini 4 Argon (High)"
-      | .routes += {"argon:high": "Gemini 4 Argon (High)",
-                    "argon:medium": "Gemini 4 Argon (Medium)",
-                    "argon:low": "Gemini 4 Argon (Low)"})' \
+      | .model = "Gemini Argon (High)"
+      | .routes += {"argon:high": "Gemini Argon (High)",
+                    "argon:medium": "Gemini Argon (Medium)",
+                    "argon:low": "Gemini Argon (Low)"})' \
   "$SKILL/references/reviewer_profiles.json" >"$FIX"
 export CROSS_REVIEW_PROFILES_FILE="$FIX"
 
@@ -81,34 +81,34 @@ field() { jq -r ".$1 // \"null\"" "$META" 2>/dev/null; }
 
 echo "── router: pass 1 by diff size ──"
 run "$T/big" p1big
-assert_eq "pass 1, large diff -> Argon (High)" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "pass 1, large diff -> Argon (High)" "$MODEL" "Gemini Argon (High)"
 assert_eq "meta records the route"        "$(field route)" "argon:high"
 assert_eq "meta records pass_context"     "$(field pass_context)" "1"
 case "$(field route_reason)" in pass1\(lines=*) ok "meta records the rule that fired ($(field route_reason))" ;; *) bad "route_reason: $(field route_reason)" ;; esac
 [[ "$(field diff_lines)" =~ ^[0-9]+$ ]] && ok "meta records diff_lines" || bad "diff_lines: $(field diff_lines)"
-assert_eq "meta records the model"        "$(field model)" "Gemini 4 Argon (High)"
+assert_eq "meta records the model"        "$(field model)" "Gemini Argon (High)"
 # 1 added line + git diff headers is ~8 lines; pin the small branch with a
 # threshold above that rather than depending on header arithmetic.
 jq '.["gemini-pro"].router.small_diff_lines = 500' "$FIX" >"$T/p500.json"
 CROSS_REVIEW_PROFILES_FILE="$T/p500.json" run "$T/small" p1small
-assert_eq "pass 1, diff under small_diff_lines -> Hydrogen (XHigh)" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+assert_eq "pass 1, diff under small_diff_lines -> Hydrogen (XHigh)" "$MODEL" "Gemini Hydrogen (XHigh)"
 case "$(field route_reason)" in pass1_small*) ok "reason names pass1_small" ;; *) bad "reason: $(field route_reason)" ;; esac
 jq '.["gemini-pro"].router.small_diff_lines = 0' "$FIX" >"$T/p0.json"
 CROSS_REVIEW_PROFILES_FILE="$T/p0.json" run "$T/small" p1edge
-assert_eq "threshold 0 -> nothing is small -> Argon (High)" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "threshold 0 -> nothing is small -> Argon (High)" "$MODEL" "Gemini Argon (High)"
 
 echo "── router: later passes ignore size ──"
 prior_passes "$T/big" p2 1
 run "$T/big" p2 --allow-full-rereview
-assert_eq "pass 2 -> Hydrogen (High)" "$MODEL" "Gemini 4 Hydrogen (High)"
+assert_eq "pass 2 -> Hydrogen (High)" "$MODEL" "Gemini Hydrogen (High)"
 assert_eq "pass 2 context in meta" "$(field pass_context)" "2"
 assert_eq "pass 2 reason" "$(field route_reason)" "pass2"
 prior_passes "$T/big" p3 2
 run "$T/big" p3 --allow-full-rereview
-assert_eq "pass 3 -> Hydrogen (Medium)" "$MODEL" "Gemini 4 Hydrogen (Medium)"
+assert_eq "pass 3 -> Hydrogen (Medium)" "$MODEL" "Gemini Hydrogen (Medium)"
 prior_passes "$T/big" p5 4
 run "$T/big" p5 --allow-full-rereview
-assert_eq "pass 5 -> still Hydrogen (Medium), the floor" "$MODEL" "Gemini 4 Hydrogen (Medium)"
+assert_eq "pass 5 -> still Hydrogen (Medium), the floor" "$MODEL" "Gemini Hydrogen (Medium)"
 case "$MODEL" in *Low*) bad "a confirmation pass was routed to Low" ;; *) ok "no pass is ever routed to Low" ;; esac
 
 echo "── router: no pass context (plain checkout, no subject id) ──"
@@ -116,20 +116,20 @@ ARGV="$T/argv-noctx"; rm -f "$ARGV"
 ( cd "$T/big" && AGY_ARGV="$ARGV" CROSS_REVIEW_STATE_DIR="$T/state-noctx" bash "$S/run_reviewers.sh" \
     --base master --out "$T/out-noctx" --reviewers gemini-pro >"$T/log-noctx" 2>&1 )
 assert_eq "no pass context -> the pass-1 route" \
-  "$(awk 'p { print; exit } $0 == "--model" { p=1 }' "$ARGV")" "Gemini 4 Argon (High)"
+  "$(awk 'p { print; exit } $0 == "--model" { p=1 }' "$ARGV")" "Gemini Argon (High)"
 
 echo "── override: --gemini-pro-route / CROSS_REVIEW_GEMINI_PRO_ROUTE ──"
 run "$T/big" ovf --gemini-pro-route hydrogen:low
-assert_eq "flag selects the route (any listed route, even low)" "$MODEL" "Gemini 4 Hydrogen (Low)"
+assert_eq "flag selects the route (any listed route, even low)" "$MODEL" "Gemini Hydrogen (Low)"
 assert_eq "meta route"  "$(field route)" "hydrogen:low"
 assert_eq "meta reason is override" "$(field route_reason)" "override"
 CROSS_REVIEW_GEMINI_PRO_ROUTE=Argon:Medium run "$T/big" ove
-assert_eq "env selects the route (case-insensitive)" "$MODEL" "Gemini 4 Argon (Medium)"
+assert_eq "env selects the route (case-insensitive)" "$MODEL" "Gemini Argon (Medium)"
 CROSS_REVIEW_GEMINI_PRO_ROUTE=argon:low run "$T/big" ovx --gemini-pro-route hydrogen:high
-assert_eq "flag beats env" "$MODEL" "Gemini 4 Hydrogen (High)"
+assert_eq "flag beats env" "$MODEL" "Gemini Hydrogen (High)"
 prior_passes "$T/big" ovp 2
 run "$T/big" ovp --allow-full-rereview --gemini-pro-route argon:high
-assert_eq "an override beats the pass rule" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "an override beats the pass rule" "$MODEL" "Gemini Argon (High)"
 
 echo "── pass context is recorded even when BOTH seats are pinned ──"
 prior_passes "$T/big" both 2
@@ -147,68 +147,68 @@ run "$T/big" pinp3 --allow-full-rereview --gemini-pro-route hydrogen:xhigh
 
 echo "── bad override fails closed ──"
 # The last value is a jq-injection attempt: interpolated into the filter it
-# would have returned "Gemini 4 Hydrogen (Low)" and been accepted as a route.
-for bad_route in "argon:xhigh" "hydrogen" "carbon:high" "argon:high;rm" 'argon:high" | "Gemini 4 Hydrogen (Low)' ""; do
+# would have returned "Gemini Hydrogen (Low)" and been accepted as a route.
+for bad_route in "argon:xhigh" "hydrogen" "carbon:high" "argon:high;rm" 'argon:high" | "Gemini Hydrogen (Low)' ""; do
   [[ -z "$bad_route" ]] && continue
   run "$T/big" "bad$RANDOM" --gemini-pro-route "$bad_route"
-  assert_eq "unknown route '$bad_route' -> profile default model" "$MODEL" "Gemini 4 Argon (High)"
+  assert_eq "unknown route '$bad_route' -> profile default model" "$MODEL" "Gemini Argon (High)"
   grep -q "ignoring unknown --gemini-pro-route" "$T/log-${ARGV##*argv-}" && ok "  warned for '$bad_route'" || bad "  no warning for '$bad_route'"
   case "$(field route_reason)" in default\(bad_override\)) ok "  reason is default(bad_override)" ;; *) bad "  reason: $(field route_reason)" ;; esac
 done
 prior_passes "$T/big" badp 2
 run "$T/big" badp --allow-full-rereview --gemini-pro-route nonsense
-assert_eq "a bad override does NOT fall through to the pass rule (stays on .model)" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "a bad override does NOT fall through to the pass rule (stays on .model)" "$MODEL" "Gemini Argon (High)"
 
 echo "── availability: the route that will actually run must be listed ──"
 export CROSS_REVIEW_AGY_MODELS_CACHE="$T/agy_models_avail.txt"
-printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" avail
-assert_eq "Hydrogen-only list: pass-1 big diff (argon:high) falls to a listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+assert_eq "Hydrogen-only list: pass-1 big diff (argon:high) falls to a listed route" "$MODEL" "Gemini Hydrogen (XHigh)"
 case "$(field route_reason)" in *+unlisted_fallback) ok "reason records the fallback ($(field route_reason))" ;; *) bad "reason: $(field route_reason)" ;; esac
 grep -q "not in .agy models" "$T/log-avail" && ok "  warned about the unlisted pick" || bad "  no warning"
 printf 'gemini-9-other\tSome Other Model\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availnone
-assert_eq "no router route listed: keeps the pick" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "no router route listed: keeps the pick" "$MODEL" "Gemini Argon (High)"
 case "$(field route_reason)" in *+unlisted_no_alternative) ok "reason records no alternative" ;; *) bad "reason: $(field route_reason)" ;; esac
-printf 'gemini-4-argon-high\tGemini 4 Argon (High)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-argon-high\tGemini Argon (High)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availok
 assert_eq "listed pick is untouched" "$(field route_reason | sed 's/(.*//')" "pass1"
 # a listed SUPERSTRING must not count as the picked model (boundary match)
-printf 'gemini-4-argon-high-preview\tGemini 4 Argon Preview (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-argon-high-preview\tGemini Argon Preview (High)\ngemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availsup
-assert_eq "argon-high-preview listed (not argon-high): falls to the listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+assert_eq "argon-high-preview listed (not argon-high): falls to the listed route" "$MODEL" "Gemini Hydrogen (XHigh)"
 # a bad override stays on .model, but .model is availability-checked too (#255)
-printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availbad --gemini-pro-route nonsense
-assert_eq "bad override + unlisted .model: falls to a listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+assert_eq "bad override + unlisted .model: falls to a listed route" "$MODEL" "Gemini Hydrogen (XHigh)"
 case "$(field route_reason)" in default\(bad_override\)+unlisted_fallback) ok "  reason is default(bad_override)+unlisted_fallback" ;; *) bad "  reason: $(field route_reason)" ;; esac
 # a missing tier prefers the same model family over the pass-1 model (#255)
-printf 'gemini-4-argon-high\tGemini 4 Argon (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-argon-high\tGemini Argon (High)\ngemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 prior_passes "$T/big" availfam 1
 run "$T/big" availfam --allow-full-rereview
-assert_eq "pass 2 with hydrogen:high unlisted stays on Hydrogen, not the pass-1 model" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+assert_eq "pass 2 with hydrogen:high unlisted stays on Hydrogen, not the pass-1 model" "$MODEL" "Gemini Hydrogen (XHigh)"
 # a cold cache is filled by a bounded `agy models` probe before dispatch (#255)
 rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE"
-AGY_MODELS_OUT='x\tGemini 4 Hydrogen (XHigh)\n' run "$T/big" availcold
-assert_eq "cold cache: probe runs, unlisted pass-1 pick falls to a listed route" "$MODEL" "Gemini 4 Hydrogen (XHigh)"
+AGY_MODELS_OUT='x\tGemini Hydrogen (XHigh)\n' run "$T/big" availcold
+assert_eq "cold cache: probe runs, unlisted pass-1 pick falls to a listed route" "$MODEL" "Gemini Hydrogen (XHigh)"
 [[ -s "$CROSS_REVIEW_AGY_MODELS_CACHE" ]] && ok "  the probe wrote the cache" || bad "  no cache written"
 # a failed probe is not repeated for 10 minutes (#255 pass 3)
 rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE" "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed"
 AGY_MODELS_FAIL=1 run "$T/big" availcool1
 [[ -f "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed" ]] && ok "a failed probe leaves a marker" || bad "no probe_failed marker"
-AGY_MODELS_OUT='x\tGemini 4 Hydrogen (XHigh)\n' run "$T/big" availcool2
-assert_eq "within the cooldown the probe is not rerun (unknown -> pick kept)" "$MODEL" "Gemini 4 Argon (High)"
+AGY_MODELS_OUT='x\tGemini Hydrogen (XHigh)\n' run "$T/big" availcool2
+assert_eq "within the cooldown the probe is not rerun (unknown -> pick kept)" "$MODEL" "Gemini Argon (High)"
 rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE.probe_failed"
 # a cache past the 6h TTL is refreshed by the probe, not trusted
-printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 touch -t 202001010000 "$CROSS_REVIEW_AGY_MODELS_CACHE"
 run "$T/big" availstale
-assert_eq "stale cache is refreshed (fresh list has the pick): pick kept" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "stale cache is refreshed (fresh list has the pick): pick kept" "$MODEL" "Gemini Argon (High)"
 # ... and when the refresh fails, a stale list is unknown, not a reason to reroute
-printf 'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 touch -t 202001010000 "$CROSS_REVIEW_AGY_MODELS_CACHE"
 AGY_MODELS_FAIL=1 run "$T/big" availstalefail
-assert_eq "stale cache + failed probe: pick kept" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "stale cache + failed probe: pick kept" "$MODEL" "Gemini Argon (High)"
 # not in the roster -> the availability block stays silent
 printf '#!/bin/sh\nprintf "shim review: no findings\\n"\n' >"$T/bin/codex"; chmod +x "$T/bin/codex"
 printf 'gemini-9-other\tSome Other Model\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"   # fresh mtime: the guard, not staleness, must keep it silent
@@ -221,9 +221,9 @@ printf '#!/bin/sh\ntouch "%s"\n' "$T/extdiff-ran" >"$T/bin/extdiff"; chmod +x "$
 [[ ! -e "$T/extdiff-ran" ]] && ok "a codex-only round never calls an external diff driver" || bad "external diff driver ran on a codex-only round"
 # roster gate admits only models the router can pick
 . "$S/lib_agy_routes.sh"
-printf 'gemini-4-argon-low\tGemini 4 Argon (Low)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-argon-low\tGemini Argon (Low)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 agy_routes_listed "$CROSS_REVIEW_AGY_MODELS_CACHE" "$FIX" && bad "roster gate admitted a router-unreachable model" || ok "roster gate rejects a list holding only router-unreachable models"
-printf 'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
+printf 'gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)\n' >"$CROSS_REVIEW_AGY_MODELS_CACHE"
 agy_routes_listed "$CROSS_REVIEW_AGY_MODELS_CACHE" "$FIX" && ok "roster gate admits a router-reachable model" || bad "roster gate rejected hydrogen:medium"
 rm -f "$CROSS_REVIEW_AGY_MODELS_CACHE"; unset CROSS_REVIEW_AGY_MODELS_CACHE
 
@@ -239,7 +239,7 @@ assert_eq "no route_timeout_s -> profile timeout_s (900)" "$(field timeout_budge
 echo "── profile without a router degrades to .model ──"
 jq 'del(.["gemini-pro"].router)' "$FIX" >"$T/nr.json"
 CROSS_REVIEW_PROFILES_FILE="$T/nr.json" run "$T/big" nr
-assert_eq "no router -> .model" "$MODEL" "Gemini 4 Argon (High)"
+assert_eq "no router -> .model" "$MODEL" "Gemini Argon (High)"
 assert_eq "reason says so" "$(field route_reason)" "default(no_router)"
 
 echo "── antigravity is retired ──"
@@ -287,7 +287,7 @@ rm -rf "$T/home/.cross-review"; mkdir -p "$T/home/.cross-review/cache"
 printf 'Gemini 3.8 Flash (High)\n' >"$T/home/.cross-review/cache/agy_models.txt"
 assert_eq "no routed model listed -> gemini-pro false" \
   "$(bash "$S/detect_reviewers.sh" 2>/dev/null | jq '."gemini-pro"')" "false"
-printf 'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n' >"$T/home/.cross-review/cache/agy_models.txt"
+printf 'gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)\n' >"$T/home/.cross-review/cache/agy_models.txt"
 assert_eq "any one routed model listed (slug shape) -> true" \
   "$(bash "$S/detect_reviewers.sh" 2>/dev/null | jq '."gemini-pro"')" "true"
 
