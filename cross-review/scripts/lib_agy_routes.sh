@@ -6,9 +6,13 @@
 # The model names live ONLY in references/reviewer_profiles.json
 # (.gemini-pro.routes + .router, plus .model). This file hardcodes none.
 #
-# `agy models` prints either display names ("Gemini 4 Hydrogen (High)") or slugs
-# ("gemini-4-hydrogen-high") depending on the agy version (1.1.10 switched), so
-# each route name is matched in both shapes, case-insensitively.
+# `agy models` has printed three shapes: display names only, slugs only (1.1.10),
+# and "slug<TAB>display name" (1.6.1). In the two-column shape a name must EQUAL
+# one of the columns. The slug derived from it does not count there: on 2026-12-19
+# agy renamed "Gemini 4 Neon (XHigh)" to "Gemini Neon (XHigh)" and kept the slug
+# gemini-4-neon-xhigh, so the derived slug still matched a name that
+# `agy --model` refused, and the seat was offered and failed every round (#273).
+# One-column listings are matched in both shapes. All case-insensitive.
 #
 #   agy_routes_listed <models-cache-file> <profiles-file>
 #     exit 0 when at least one routed model is listed; 1 otherwise (including
@@ -20,10 +24,20 @@
 agy_model_listed() {
   local cache="$1" name="$2" slug esc cand
   [[ -s "$cache" && -n "$name" ]] || return 1
+  if grep -q $'\t' "$cache" 2>/dev/null; then
+    CR_AGY_NAME="$name" awk -F '\t' '
+      BEGIN { want = tolower(ENVIRON["CR_AGY_NAME"]) }
+      { for (i = 1; i <= NF; i++) {
+          cell = tolower($i); gsub(/^[ \r]+|[ \r]+$/, "", cell)
+          if (cell == want) { found = 1; exit } } }
+      END { exit !found }' "$cache" 2>/dev/null
+    return
+  fi
   slug="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[()]//g; s/[[:space:]]+/-/g')"
   # Match at identifier boundaries, not as a substring: a listed
   # "gemini-4-argon-high-preview" must not read as "gemini-4-argon-high"
-  # (agy would then silently serve its default model for the unlisted one).
+  # (agy would then refuse the unlisted one, or on old versions silently serve
+  # its default model).
   for cand in "$name" "$slug"; do
     esc="$(printf '%s' "$cand" | sed -E 's/[][\\.^$*+?(){}|\/-]/\\&/g')"
     grep -Eqi -- "(^|[^[:alnum:]_.-])${esc}($|[^[:alnum:]_.-])" "$cache" 2>/dev/null && return 0

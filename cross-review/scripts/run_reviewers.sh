@@ -59,10 +59,10 @@
 #   running; that is the point of it.
 #
 # GOTCHA: `agy --model` takes the EXACT display-name string `agy models` prints
-# (e.g. "Gemini 4 Hydrogen (High)"). On an unrecognized string agy does NOT error —
-# it silently falls back to its default (Gemini 3.5 Flash). So a typo here turns
-# the "deep lap" into a second Flash run with no warning. Keep the model strings
-# below in sync with `agy models`.
+# (e.g. "Gemini Hydrogen (High)"). On an unrecognized string agy 1.6.1 exits 1
+# with "invalid model selection" (failure_kind model_unrecognized); older
+# versions silently served their default (Gemini 3.5 Flash) instead. Keep the
+# routes in reviewer_profiles.json in sync with `agy models`.
 #
 # Usage:
 #   run_reviewers.sh --base <ref> --out <dir> [--target-ref <fully-qualified-ref>]
@@ -179,7 +179,7 @@
 #   <out>/run.meta.json        — overall run metadata (skipped reason, etc.)
 #
 # meta.json extras: agy laps carry `failure_kind` (quota_exhausted | agy_panic |
-# empty_output | null) and `quota_resets_in`; OpenRouter runs carry
+# model_unrecognized | empty_output | null) and `quota_resets_in`; OpenRouter runs carry
 # `cli: "openrouter"` and the exact `model` slug. EVERY lane's meta.json
 # carries `context_access` — what that seat could actually see this run:
 #   agent          — codex: roams the worktree with its own tools
@@ -1089,7 +1089,7 @@ if [[ -n "$gemini_pro_route" && ",${reviewers//[[:space:]]/}," == *,gemini-pro,*
       echo "run_reviewers: gemini-pro route '$gemini_pro_route' ($_gp_pick) is not in \`agy models\`; using listed route '$_gp_alt'" >&2
       gemini_pro_route="$_gp_alt"; gemini_pro_route_reason="${gemini_pro_route_reason}+unlisted_fallback"
     else
-      echo "run_reviewers: WARNING gemini-pro route '$gemini_pro_route' ($_gp_pick) is not in \`agy models\` and no router route is listed; dispatching anyway (agy may silently serve its default model)" >&2
+      echo "run_reviewers: WARNING gemini-pro route '$gemini_pro_route' ($_gp_pick) is not in \`agy models\` and no router route is listed; dispatching anyway (agy will refuse it, or on old versions silently serve its default model)" >&2
       gemini_pro_route_reason="${gemini_pro_route_reason}+unlisted_no_alternative"
     fi
   fi
@@ -1528,6 +1528,13 @@ retry_reviewer() {
     else
       echo "$name: plan/usage limit — not retrying (resets $q_info)" >&2
     fi
+    rc="$(maybe_or_fallback "$name" "$rc")"
+    unset CROSS_REVIEW_ATTEMPT
+    return "$rc"
+  fi
+  # A model name agy refuses is refused again on attempt 2 (#273).
+  if [[ $rc -ne 0 ]] && grep -q '"failure_kind": "model_unrecognized"' "$out/$name.meta.json" 2>/dev/null; then
+    echo "$name: unrecognised model name — not retrying" >&2
     rc="$(maybe_or_fallback "$name" "$rc")"
     unset CROSS_REVIEW_ATTEMPT
     return "$rc"
@@ -2738,6 +2745,16 @@ agy_print_timeout() {
   return 1
 }
 
+# agy_model_unrecognized <stderr_file> — true when agy refused the --model string.
+# Signature (verified 2026-12-21, agy 1.6.1): rc=1 in ~2s, 0 bytes stdout, stderr
+# `error: invalid model selection (--model "..." --effort ""): model ... is not
+# recognized as a known model or custom model in settings`. Both halves must be
+# on one line: agy's "--effort is not supported" refusal shares the first half.
+agy_model_unrecognized() {
+  local err="$1"
+  [[ -f "$err" ]] && grep -Eq 'invalid model selection.*is not recognized' "$err" 2>/dev/null
+}
+
 # run_agy_reviewer: the agy lane body. Since 2026-11-14 only gemini-pro uses it
 # (antigravity retired); it stays parameterised by slug/--model/timeout.
 # POLICY: no OpenRouter fallback for first-party laps — on quota/panic the lap
@@ -2767,9 +2784,9 @@ run_agy_reviewer() {
   # Real flag surface (from `agy --help`, agy 1.0.9):
   #   -p / --print / --prompt        : non-interactive single-shot mode.
   #   --model <name>                 : exact display name from `agy models`.
-  #                                    Unknown name => SILENT fallback to default
-  #                                    (Flash). agy can't be made to error, so the
-  #                                    profile/script strings must stay correct.
+  #                                    Unknown name => exit 1, "invalid model
+  #                                    selection" (agy 1.6.1); older versions
+  #                                    silently served their default (Flash).
   #   --print-timeout <dur>          : in-CLI timeout (default 5m), Go duration
   #                                    syntax. Set just under the wrapper timeout
   #                                    so agy exits cleanly rather than being
@@ -2944,8 +2961,9 @@ $context_intro HARD CONSTRAINT: you are running headless with no interactive per
   local bytes
   bytes=$(output_bytes_of "$out/${slug}.stdout")
 
-  # Silent-fallback guard. `agy --model` does NOT error on a string it does not
-  # recognise — it quietly serves the default (Flash), so a renamed model would
+  # Silent-fallback guard. agy 1.6.1 refuses a string it does not recognise
+  # (agy_model_unrecognized below), but older versions quietly served the
+  # default (Flash), so there a renamed model would
   # turn the deep Pro lap into a second Flash lap with nobody the wiser and the
   # round would lose the provider diversity it is paying for. agy 1.1.10 already
   # renamed the `agy models` listing out from under the detection grep, so this
@@ -2990,6 +3008,12 @@ $context_intro HARD CONSTRAINT: you are running headless with no interactive per
   #                     (2026-07-20) because the two have opposite remedies
   #                     and conflating them got the Gemini seats written off
   #                     as dead when they were merely gagged.
+  #   model_unrecognized
+  #                   — rc=1 in seconds, 0 bytes, stderr "invalid model
+  #                     selection ... is not recognized". agy renamed or
+  #                     dropped the model: update `routes` in
+  #                     reviewer_profiles.json from `agy models`. Not retried,
+  #                     the answer cannot change (#273).
   #   print_timeout   — rc=1, 0 bytes, stderr `Error: timeout waiting for
   #                     response`. agy's OWN --print-timeout expired, so
   #                     coreutils `timeout` never fired and rc is 1 rather than
@@ -3014,13 +3038,16 @@ $context_intro HARD CONSTRAINT: you are running headless with no interactive per
       rc=3
     elif [[ $rc -ne 0 && -f "$agy_log" ]] && grep -q 'panic: runtime error' "$agy_log" 2>/dev/null; then
       failure_kind="agy_panic"
+    elif [[ $rc -ne 0 && "$bytes" -eq 0 ]] && agy_model_unrecognized "$out/${slug}.stderr"; then
+      failure_kind="model_unrecognized"
+      echo "$slug: agy does not recognise the model \"$model\" — it was renamed or dropped. Compare \`agy models\` with gemini-pro.routes in references/reviewer_profiles.json" >&2
     elif [[ "$bytes" -eq 0 ]] && agy_print_timeout "$out/${slug}.stderr"; then
       # agy hit its own --print-timeout. Report it as a timeout (it is one) so
       # the runlog's timeout-rate warning fires and the operator raises the
       # budget, instead of chasing an auth problem that does not exist.
       failure_kind="print_timeout"
       timed_out="true"
-      echo "$slug: agy gave up at its internal print-timeout (${agy_internal_timeout}) with no output — raise --timeout-${slug} if this recurs (Gemini 4 Hydrogen at XHigh effort often needs 300-400s)" >&2
+      echo "$slug: agy gave up at its internal print-timeout (${agy_internal_timeout}) with no output — raise --timeout-${slug} if this recurs (Gemini Hydrogen at XHigh effort often needs 300-400s)" >&2
     elif [[ $rc -eq 0 && "$bytes" -eq 0 ]] && agy_soft_denied "$agy_log" "$out/${slug}.stderr"; then
       # Gagged, not dead: the seat is authed and in quota, but a tool call it
       # made couldn't be confirmed in headless mode. Distinct remedy from

@@ -53,7 +53,7 @@ printf '#!/bin/sh\ncat >/dev/null 2>&1 || true\nprintf "shim review: no findings
 printf '#!/bin/sh\nprintf "shim\\n"\n' >"$T/bin/codex"
 cat >"$T/bin/agy" <<'SHIM'
 #!/bin/sh
-if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini 4 Argon (High)\n"; exit 0; fi
+if [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\nGemini Argon (High)\n"; exit 0; fi
 printf "shim review: no findings\n"
 exit 0
 SHIM

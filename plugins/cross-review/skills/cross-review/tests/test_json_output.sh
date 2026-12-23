@@ -45,7 +45,7 @@ assert_not_contains() {
 mkdir -p "$T/bin"
 printf '#!/bin/sh\ncat >/dev/null 2>&1 || true\nprintf "shim review: no findings\\n"\n' >"$T/bin/kimi"
 printf '#!/bin/sh\nprintf "shim\\n"\n' >"$T/bin/codex"
-printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Argon (High)\\n"; fi\n' >"$T/bin/agy"
+printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini Argon (High)\\n"; fi\n' >"$T/bin/agy"
 cat >"$T/canned_or_response.json" <<'EOF'
 {"choices":[{"message":{"content":"{\"findings\":[]}"}}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.001}}
 EOF
@@ -120,7 +120,7 @@ assert_not_contains "codex stdout carries no JSON-schema mandate" \
 echo "── RED/GREEN: agy lanes (gemini-pro) are untouched — prompt has no suffix ──"
 cat >"$T/bin/agy" <<SHIM
 #!/bin/sh
-if [ "\$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Argon (High)\\n"; exit 0; fi
+if [ "\$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini Argon (High)\\n"; exit 0; fi
 printf '%s\n' "\$*" > "\${AGY_ARGV_CAPTURE:-/dev/null}"
 printf "shim review: no findings\\n"
 SHIM
@@ -132,7 +132,7 @@ if [[ -f "$T/agy-argv.txt" ]]; then
 else
   bad "agy argv was never captured"
 fi
-printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini 4 Argon (High)\\n"; fi\n' >"$T/bin/agy"
+printf '#!/bin/sh\nif [ "$1" = "models" ]; then printf "Gemini 3.5 Flash (High)\\nGemini Argon (High)\\n"; fi\n' >"$T/bin/agy"
 chmod +x "$T/bin/agy"
 
 echo "── RED/GREEN: kimi CLI lane is untouched — stdin prompt has no suffix ──"
