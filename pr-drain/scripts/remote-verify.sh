@@ -49,6 +49,13 @@
 #  * macOS tar adds xattr headers; COPYFILE_DISABLE=1 keeps the noise down.
 #  * firebird: /srv/ci/work/.admin-home is root-owned; use /srv/ci/work/rverify.
 #  * Run at most two at once per host; firebird shares its cores with CI.
+#    On thunderbird run ONE at a time (next point).
+#  * thunderbird is pinned to its first CPU and that CPU's 16 GB of memory
+#    (2026-12-24). A memory stick on the second CPU (DIMM_F1) is failing, and
+#    correcting its errors slows everything that touches that half: the same
+#    kma verify took 1134 and 1226 s unpinned, against 649 s pinned and
+#    green. Two runs at 12 GB each do not fit in that half. Remove the two
+#    cpuset options once the stick is replaced and its error count stays flat.
 set -u
 WT="$1"; N="$2"; HOSTK="$3"
 # Resolved before the `cd "$WT"` below, for rverify-prune.sh.
@@ -62,7 +69,7 @@ IMAGE_DOCKERFILE='FROM node:22-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends jq shellcheck ripgrep zsh bsdmainutils && rm -rf /var/lib/apt/lists/*'
 case "$HOSTK" in
   firebird)    SSH=(ssh -i "$HOME/firebird-handoff/id_ed25519" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 admin@100.119.118.118); BASE=/srv/ci/work/rverify; LIM="--cpus=14 --memory=16g";;
-  thunderbird) SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 thunderbird); BASE=/home/admin/rverify; LIM="--cpus=14 --memory=12g";;
+  thunderbird) SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 thunderbird); BASE=/home/admin/rverify; LIM="--cpus=14 --memory=12g --cpuset-cpus=0-7,16-23 --cpuset-mems=0";;
   *) echo "unknown host '$HOSTK'" >&2; exit 2;;
 esac
 # RV_SSH is one executable path (may contain spaces), never word-split.

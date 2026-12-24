@@ -34,6 +34,7 @@
 # docker-ps-failure case was red until rverify-prune.sh set pipefail. Review
 # pass 1: prune-before-failed-setup and the re-created-folder case are red
 # against 1346f7b.
+# Host limits: thunderbird's cpuset (red against 2a20878).
 # Usage: bash pr-drain/tests/remote-verify.test.sh   (exit 0 = all pass)
 set -u
 S=${PROBE_S:-"$(cd "$(dirname "$0")/../scripts" && pwd)"}
@@ -86,7 +87,7 @@ run() { # rc ship-dir [env...]
   local rc=$1 ship=$2; shift 2
   # Pin the knobs a caller's shell may have exported; cases override after.
   env RV_INCLUDE_UNTRACKED=0 RV_BUILD_IMAGE=0 RV_GH_TOKEN=0 RV_SSH="$FSSH" RV_OUT_DIR="${OUTDIR:-$T/out}" SHIP="$ship" FAKE_RC="$rc" "$@" \
-    bash "$S/remote-verify.sh" "${REPO:-$R}" probe firebird
+    bash "$S/remote-verify.sh" "${REPO:-$R}" probe "${BOX:-firebird}"
 }
 
 run 1 "$T/ship1"; check "exit code = 1 on failed verify" 1 $?
@@ -430,5 +431,13 @@ rm -rf "$PB/base"; mkdir -p "$PB/base/old"; touch -t 202601010000 "$PB/base/old"
 PATH="$PB/bin:$PATH" DOCKER_PS_FAIL=1 MOUNTS='' bash "$S/rverify-prune.sh" "$PB/base" img 360 2>/dev/null
 check "docker ps failure exits 1" 1 $?
 check "docker ps failure removes nothing" 0 "$(isdir "$PB/base/old")"
+
+# Host limits: a verify on thunderbird stays on the CPU and memory whose
+# sticks are healthy; firebird is not pinned.
+limits() { grep -o -- 'docker run --rm --cpus[^/]*--user' "$1" | sed 's/ *--user$//; s/^docker run --rm //'; }
+BOX=thunderbird run 0 "$T/ship-tb" CMDLOG="$T/cmd-tb" >/dev/null 2>&1
+check "thunderbird is pinned to its first half" "--cpus=14 --memory=12g --cpuset-cpus=0-7,16-23 --cpuset-mems=0" "$(limits "$T/cmd-tb")"
+run 0 "$T/ship-fb" CMDLOG="$T/cmd-fb" >/dev/null 2>&1
+check "firebird is not pinned" "--cpus=14 --memory=16g" "$(limits "$T/cmd-fb")"
 
 exit $fail
