@@ -134,7 +134,7 @@ skip_run "$T/big" skf --allow-full-rereview --reviewers codex,codex,gemini-pro
 assert_eq "one other reviewer (listed twice): the seat stays, on the pass-2 route" "$MODEL" "Gemini Hydrogen (High)"
 assert_eq "the reason says why it stayed" "$(field route_reason)" "pass3_plus_kept(pass=3)"
 prior_passes "$T/big" skk 2
-ZAI_API_KEY="" skip_run "$T/big" skk --allow-full-rereview --reviewers codex,gemini-pro,glm-coding
+ZAI_API_KEY="" Z_AI_API_KEY="" skip_run "$T/big" skk --allow-full-rereview --reviewers codex,gemini-pro,glm-coding
 assert_eq "two others named but one has no key: the seat stays" "$MODEL" "Gemini Hydrogen (High)"
 grep -q "only 1 other seat(s) can start" "$T/log-skk" && ok "keeping the seat is announced" || bad "no reason given"
 prior_passes "$T/big" sks 2
@@ -143,6 +143,14 @@ assert_eq "gemini-pro alone: the round is not emptied" "$MODEL" "Gemini Hydrogen
 prior_passes "$T/big" sko 2
 skip_run "$T/big" sko --allow-full-rereview --reviewers codex,gemini-pro,glm-coding --gemini-pro-route argon:high
 assert_eq "a pinned route runs the seat on pass 3" "$MODEL" "Gemini Argon (High)"
+prior_passes "$T/big" skz 2
+MOONSHOT_API_KEY="" CROSS_REVIEW_OPENROUTER=0 skip_run "$T/big" skz --allow-full-rereview --reviewers gemini-pro,glm,kimi27
+assert_eq "OpenRouter off and no Moonshot key: neither seat counts" "$MODEL" "Gemini Hydrogen (High)"
+grep -q "only 0 other seat(s) can start" "$T/log-skz" && ok "both are reported as unable to start" || bad "count: $(grep stays "$T/log-skz")"
+# A seat that sits out must not cost the agy probe (cold cache here).
+prior_passes "$T/big" skc 2
+CROSS_REVIEW_AGY_MODELS_CACHE="$T/cold/agy_models.txt" skip_run "$T/big" skc --allow-full-rereview --reviewers codex,gemini-pro,glm-coding
+[[ ! -e "$T/cold/agy_models.txt" ]] && ok "a skipped seat does not probe agy models" || bad "agy was probed for a seat that sat out"
 rm -f "$T/bin/codex" "$T/bin/curl"; unset ZAI_API_KEY
 
 echo "── router: no pass context (plain checkout, no subject id) ──"
