@@ -1105,23 +1105,24 @@ if [[ -n "$gemini_pro_route" ]]; then
 elif [[ -n "$(profile_path gemini-pro '.router.pass1')" ]]; then
   if (( gemini_pro_pass >= 3 )); then
     gemini_pro_route="$(profile_path gemini-pro '.router.pass3_plus')"; gemini_pro_route_reason="pass3_plus(pass=$gemini_pro_pass)"
-    if [[ "$gemini_pro_route" == skip ]]; then
+    if [[ "$gemini_pro_route" == skip && ",${reviewers//[[:space:]]/}," != *,gemini-pro,* ]]; then
+      gemini_pro_route=""   # not in this round: nothing to decide, roster untouched
+    elif [[ "$gemini_pro_route" == skip ]]; then
       # Decided here, before the model probe below, so a seat that sits out
-      # costs nothing. Counted over the distinct names, as dispatch reads them.
+      # costs nothing. Counted over the distinct names, trimmed at the ends only,
+      # as dispatch reads them: a misspelled name must still reach its check.
       _gp_others=0; _gp_rest=""
       while IFS= read -r _gp_r; do
         [[ -z "$_gp_r" || "$_gp_r" == gemini-pro ]] && continue
         _gp_rest="$_gp_rest,$_gp_r"
         seat_can_start "$_gp_r" && _gp_others=$((_gp_others + 1))
-      done < <(printf '%s\n' "${reviewers//[[:space:]]/}" | tr ',' '\n' | awk '!seen[$0]++')
+      done < <(printf '%s\n' "$reviewers" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++')
       if (( _gp_others >= 2 )); then
-        [[ ",${reviewers//[[:space:]]/}," == *,gemini-pro,* ]] && \
-          echo "run_reviewers: gemini-pro sits out pass $gemini_pro_pass (router.pass3_plus is skip; pin --gemini-pro-route to run it)" >&2
+        echo "run_reviewers: gemini-pro sits out pass $gemini_pro_pass (router.pass3_plus is skip; pin --gemini-pro-route to run it)" >&2
         reviewers="${_gp_rest#,}"
         gemini_pro_route=""
       else
-        [[ ",${reviewers//[[:space:]]/}," == *,gemini-pro,* ]] && \
-          echo "run_reviewers: gemini-pro stays for pass $gemini_pro_pass: only $_gp_others other seat(s) can start" >&2
+        echo "run_reviewers: gemini-pro stays for pass $gemini_pro_pass: only $_gp_others other seat(s) can start" >&2
         gemini_pro_route="$(profile_path gemini-pro '.router.pass2')"
         gemini_pro_route_reason="pass3_plus_kept(pass=$gemini_pro_pass)"
       fi

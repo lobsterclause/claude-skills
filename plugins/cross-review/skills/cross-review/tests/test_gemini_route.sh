@@ -147,6 +147,10 @@ prior_passes "$T/big" skz 2
 MOONSHOT_API_KEY="" CROSS_REVIEW_OPENROUTER=0 skip_run "$T/big" skz --allow-full-rereview --reviewers gemini-pro,glm,kimi27
 assert_eq "OpenRouter off and no Moonshot key: neither seat counts" "$MODEL" "Gemini Hydrogen (High)"
 grep -q "only 0 other seat(s) can start" "$T/log-skz" && ok "both are reported as unable to start" || bad "count: $(grep stays "$T/log-skz")"
+prior_passes "$T/big" skt 2
+skip_run "$T/big" skt --allow-full-rereview --reviewers "codex,gemini-pro,glm-cod ing"
+grep -q "unknown reviewer: glm-cod ing" "$T/log-skt" && ok "a misspelled seat is still refused by name" || bad "typo was repaired: $(tail -3 "$T/log-skt")"
+assert_eq "and does not count towards the two others" "$MODEL" "Gemini Hydrogen (High)"
 # A seat that sits out must not cost the agy probe (cold cache here).
 prior_passes "$T/big" skc 2
 CROSS_REVIEW_AGY_MODELS_CACHE="$T/cold/agy_models.txt" skip_run "$T/big" skc --allow-full-rereview --reviewers codex,gemini-pro,glm-coding
