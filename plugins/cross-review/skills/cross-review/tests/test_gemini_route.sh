@@ -43,6 +43,7 @@ FIX="$T/profiles.json"
 jq '.["gemini-pro"] |= (
       .router.small_diff_lines = 5
       | .router.pass1 = "argon:high"
+      | .router.pass3_plus = "hydrogen:medium"
       | .model = "Gemini Argon (High)"
       | .routes += {"argon:high": "Gemini Argon (High)",
                     "argon:medium": "Gemini Argon (Medium)",
@@ -110,6 +111,51 @@ prior_passes "$T/big" p5 4
 run "$T/big" p5 --allow-full-rereview
 assert_eq "pass 5 -> still Hydrogen (Medium), the floor" "$MODEL" "Gemini Hydrogen (Medium)"
 case "$MODEL" in *Low*) bad "a confirmation pass was routed to Low" ;; *) ok "no pass is ever routed to Low" ;; esac
+
+echo "── router: pass3_plus = skip (the live value since 2026-12-24) ──"
+jq '.["gemini-pro"].router.pass3_plus = "skip"' "$FIX" >"$T/pskip.json"
+# A stand-in codex, and a curl that fails so glm-coding can start (it has a key)
+# without touching the network.
+printf '#!/bin/sh\necho "No findings."\n' >"$T/bin/codex"; chmod +x "$T/bin/codex"
+printf '#!/bin/sh\nexit 7\n' >"$T/bin/curl"; chmod +x "$T/bin/curl"
+export ZAI_API_KEY=fixture
+skip_run() { CROSS_REVIEW_PROFILES_FILE="$T/pskip.json" run "$@"; }
+prior_passes "$T/big" sk3 2
+skip_run "$T/big" sk3 --allow-full-rereview --reviewers "codex, gemini-pro, glm-coding"
+[[ ! -e "$ARGV" ]] && ok "pass 3 with two others: agy is not called" || bad "agy ran on a skipped pass"
+[[ ! -e "$META" ]] && ok "a skipped seat leaves no meta (no ledger row)" || bad "meta written for a skipped seat"
+[[ -s "$T/out-sk3/codex.meta.json" ]] && ok "the other seats still run" || bad "codex did not run: $(tail -5 "$T/log-sk3")"
+grep -q "gemini-pro sits out pass 3" "$T/log-sk3" && ok "the skip is announced" || bad "silent skip"
+prior_passes "$T/big" sk2 1
+skip_run "$T/big" sk2 --allow-full-rereview --reviewers codex,gemini-pro,glm-coding
+assert_eq "pass 2 still runs the seat" "$MODEL" "Gemini Hydrogen (High)"
+prior_passes "$T/big" skf 2
+skip_run "$T/big" skf --allow-full-rereview --reviewers codex,codex,gemini-pro
+assert_eq "one other reviewer (listed twice): the seat stays, on the pass-2 route" "$MODEL" "Gemini Hydrogen (High)"
+assert_eq "the reason says why it stayed" "$(field route_reason)" "pass3_plus_kept(pass=3)"
+prior_passes "$T/big" skk 2
+ZAI_API_KEY="" Z_AI_API_KEY="" skip_run "$T/big" skk --allow-full-rereview --reviewers codex,gemini-pro,glm-coding
+assert_eq "two others named but one has no key: the seat stays" "$MODEL" "Gemini Hydrogen (High)"
+grep -q "only 1 other seat(s) can start" "$T/log-skk" && ok "keeping the seat is announced" || bad "no reason given"
+prior_passes "$T/big" sks 2
+skip_run "$T/big" sks --allow-full-rereview
+assert_eq "gemini-pro alone: the round is not emptied" "$MODEL" "Gemini Hydrogen (High)"
+prior_passes "$T/big" sko 2
+skip_run "$T/big" sko --allow-full-rereview --reviewers codex,gemini-pro,glm-coding --gemini-pro-route argon:high
+assert_eq "a pinned route runs the seat on pass 3" "$MODEL" "Gemini Argon (High)"
+prior_passes "$T/big" skz 2
+MOONSHOT_API_KEY="" CROSS_REVIEW_OPENROUTER=0 skip_run "$T/big" skz --allow-full-rereview --reviewers gemini-pro,glm,kimi27
+assert_eq "OpenRouter off and no Moonshot key: neither seat counts" "$MODEL" "Gemini Hydrogen (High)"
+grep -q "only 0 other seat(s) can start" "$T/log-skz" && ok "both are reported as unable to start" || bad "count: $(grep stays "$T/log-skz")"
+prior_passes "$T/big" skt 2
+skip_run "$T/big" skt --allow-full-rereview --reviewers "codex,gemini-pro,glm-cod ing"
+grep -q "unknown reviewer: glm-cod ing" "$T/log-skt" && ok "a misspelled seat is still refused by name" || bad "typo was repaired: $(tail -3 "$T/log-skt")"
+assert_eq "and does not count towards the two others" "$MODEL" "Gemini Hydrogen (High)"
+# A seat that sits out must not cost the agy probe (cold cache here).
+prior_passes "$T/big" skc 2
+CROSS_REVIEW_AGY_MODELS_CACHE="$T/cold/agy_models.txt" skip_run "$T/big" skc --allow-full-rereview --reviewers codex,gemini-pro,glm-coding
+[[ ! -e "$T/cold/agy_models.txt" ]] && ok "a skipped seat does not probe agy models" || bad "agy was probed for a seat that sat out"
+rm -f "$T/bin/codex" "$T/bin/curl"; unset ZAI_API_KEY
 
 echo "── router: no pass context (plain checkout, no subject id) ──"
 ARGV="$T/argv-noctx"; rm -f "$ARGV"
@@ -294,7 +340,7 @@ assert_eq "any one routed model listed (slug shape) -> true" \
 echo "── live profile shape (the table, pinned) ──"
 P="$SKILL/references/reviewer_profiles.json"
 assert_eq "router.small_diff_lines" "$(jq '.["gemini-pro"].router.small_diff_lines' "$P")" "80"
-assert_eq "router.pass1 (Neon trial to the 2026-12-21 review)" "$(jq -r '.["gemini-pro"].router.pass1' "$P")" "neon:xhigh"
+assert_eq "router.pass1 (Neon trial to the 2027-01-07 review)" "$(jq -r '.["gemini-pro"].router.pass1' "$P")" "neon:xhigh"
 assert_eq "the Neon trial is recorded in the notes" \
   "$(jq -r '.["gemini-pro"].notes | contains("NEON TRIAL 2026-12-07")' "$P")" "true"
 assert_eq "or_fallback.model follows .model" "$(jq -r '.["gemini-pro"].or_fallback.model' "$P")" "google/gemini-4-neon"
@@ -302,11 +348,11 @@ assert_eq "no argon route left (agy stopped listing it 2026-12-04)" \
   "$(jq -r '.["gemini-pro"] | [.model, (.routes|keys[]), .router.pass1] | map(test("(?i)argon")) | any' "$P")" "false"
 assert_eq "router.pass1_small" "$(jq -r '.["gemini-pro"].router.pass1_small' "$P")" "hydrogen:xhigh"
 assert_eq "router.pass2"       "$(jq -r '.["gemini-pro"].router.pass2' "$P")"       "hydrogen:high"
-assert_eq "router.pass3_plus"  "$(jq -r '.["gemini-pro"].router.pass3_plus' "$P")"  "hydrogen:medium"
+assert_eq "router.pass3_plus"  "$(jq -r '.["gemini-pro"].router.pass3_plus' "$P")"  "skip"
 assert_eq ".model is the pass-1 route's model" "$(jq -r '.["gemini-pro"].model' "$P")" \
   "$(jq -r '.["gemini-pro"] as $g | $g.routes[$g.router.pass1]' "$P")"
 assert_eq "every router target is an allowed route" \
-  "$(jq -r '.["gemini-pro"] as $g | [$g.router.pass1,$g.router.pass1_small,$g.router.pass2,$g.router.pass3_plus] | map(. as $r | $g.routes | has($r)) | all' "$P")" "true"
+  "$(jq -r '.["gemini-pro"] as $g | [$g.router.pass1,$g.router.pass1_small,$g.router.pass2,$g.router.pass3_plus] | map(select(. != "skip")) | map(. as $r | $g.routes | has($r)) | all' "$P")" "true"
 assert_eq "no confirmation route is a low level" \
   "$(jq -r '.["gemini-pro"].router | [.pass2,.pass3_plus] | map(endswith(":low")) | any' "$P")" "false"
 assert_eq "or_fallback has a slug for every routed model family" \

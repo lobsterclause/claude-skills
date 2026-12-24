@@ -947,6 +947,82 @@ elif [[ -z "${codex_effort_source:-}" ]]; then codex_effort_source="override"; f
 codex_effort_used="${codex_effort:-$(codex_config_effort)}"
 codex_pass="${_pc:-1}"
 
+# openrouter_key: resolve the OpenRouter API key. Env var wins; the key file
+# (~/.config/openrouter/key, single line, chmod 600) is the persistent home.
+# Prints the key and returns 0, or returns 1 when neither source exists —
+# callers use it both as a getter and as an availability probe.
+openrouter_key() {
+  # CROSS_REVIEW_OPENROUTER off (the default since 2026-09-07) means the lane
+  # does not exist for this run, key or no key. Enforced in the KEY GETTER
+  # rather than at the dispatch case because every OpenRouter path -- the
+  # rotation pool, the or_fallback rescue, a hand-passed --reviewers glm --
+  # goes through here, and a switch that only covered the roster would still
+  # let an explicit or a fallback dispatch spend money on it.
+  cr_openrouter_on || return 1
+  if [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
+    printf '%s' "$OPENROUTER_API_KEY"
+    return 0
+  fi
+  local f="$HOME/.config/openrouter/key"
+  if [[ -s "$f" ]]; then
+    tr -d '[:space:]' <"$f"
+    return 0
+  fi
+  return 1
+}
+
+# moonshot_key: same getter/probe contract as openrouter_key, for the direct
+# Moonshot platform API (the kimi27 rotation seat and the kimi baseline share
+# this billing rail). Env var wins; ~/.config/moonshot/key (single line,
+# chmod 600) is the persistent home.
+moonshot_key() {
+  if [[ -n "${MOONSHOT_API_KEY:-}" ]]; then
+    printf '%s' "$MOONSHOT_API_KEY"
+    return 0
+  fi
+  local f="$HOME/.config/moonshot/key"
+  if [[ -s "$f" ]]; then
+    tr -d '[:space:]' <"$f"
+    return 0
+  fi
+  return 1
+}
+
+# zai_key: same getter/probe contract again, for the Z.ai Coding Plan lane that
+# serves the glm-coding baseline. $ZAI_API_KEY (or $Z_AI_API_KEY, which is what
+# Z.ai's own docs print) wins; ~/.config/zai/key (single line, chmod 600) is the
+# persistent home. Deliberately NOT gated on CROSS_REVIEW_OPENROUTER: this lane
+# talks to Z.ai directly, and killing OpenRouter must not kill the baseline.
+zai_key() {
+  if [[ -n "${ZAI_API_KEY:-}" ]]; then
+    printf '%s' "$ZAI_API_KEY"
+    return 0
+  fi
+  if [[ -n "${Z_AI_API_KEY:-}" ]]; then
+    printf '%s' "$Z_AI_API_KEY"
+    return 0
+  fi
+  local f="$HOME/.config/zai/key"
+  if [[ -s "$f" ]]; then
+    tr -d '[:space:]' <"$f"
+    return 0
+  fi
+  return 1
+}
+
+# seat_can_start <reviewer>: would the dispatch loop launch this seat? Mirrors that
+# loop's own checks; keep the two in step. Not asked about gemini-pro itself.
+seat_can_start() {
+  case "$1" in
+    codex|kimi) command -v "$1" >/dev/null 2>&1 ;;
+    glm-coding) command -v curl >/dev/null 2>&1 && zai_key >/dev/null 2>&1 ;;
+    kimi27|kimi3) command -v curl >/dev/null 2>&1 && moonshot_key >/dev/null 2>&1 ;;
+    glm|deepseek|mimo|minimax|qwen|devstral|laguna|kat|north|nemotron|spark|seed|grok|longcat|inkling)
+      command -v curl >/dev/null 2>&1 && openrouter_key >/dev/null 2>&1 ;;
+    *) echo "run_reviewers: seat_can_start does not know '$1'; not counting it" >&2; return 1 ;;
+  esac
+}
+
 # gemini-pro ROUTER: picks the agy model AND its level for this round.
 #
 # The DATA lives in the profile (`routes`: "<model>:<level>" -> exact `agy
@@ -961,16 +1037,23 @@ codex_pass="${_pc:-1}"
 #   pass 1, diff <  router.small_diff_lines   router.pass1_small  (hydrogen:xhigh)
 #   pass 1, size unknown                      router.pass1
 #   pass 2                                    router.pass2        (hydrogen:high)
-#   pass 3+                                   router.pass3_plus   (hydrogen:medium)
+#   pass 3+                                   router.pass3_plus   (skip)
 #
-# Pass 3+ stops at medium on purpose, exactly as codex's ladder does: nothing
-# measured says a confirmation pass at `low` still catches regressions, and a
-# re-pass that silently stops looking is worse than an expensive one.
+# pass3_plus is a route like the others, or the word "skip" (owner, 2026-12-24):
+# the seat sits the round out. Of 139 pass-3+ laps since 2026-12-08, 106 hit the
+# shared Google quota and 9 finished, and those laps spent quota that passes 1
+# and 2 then lacked. The skip is said on stderr and leaves no gemini-pro meta,
+# so no ledger row reads as a review or a failure. Two things keep the seat, on
+# the pass-2 route: fewer than two OTHER seats that can start (a name with no key
+# or CLI does not count), or a pinned --gemini-pro-route, which runs as pinned.
+#
+# If a later pass is ever routed again, medium is the floor: nothing measured
+# says a confirmation pass at `low` still catches regressions.
 #
 # WHY Neon takes the big first look, for now: Argon took it until agy stopped
 # listing it (2026-12-04, #251), then Hydrogen. Gemini 4 Neon, listed
 # 2026-11-18 and described as a fast, mid-priced model built for coding and
-# agentic work, is on trial at XHigh until the 2026-12-21 review (#253). The
+# agentic work, is on trial at XHigh until the 2027-01-07 review (#253). The
 # other passes stay on Hydrogen, so measure_gemini_route.sh can compare
 # neon:xhigh with hydrogen:xhigh on ok runs.
 #
@@ -1022,6 +1105,29 @@ if [[ -n "$gemini_pro_route" ]]; then
 elif [[ -n "$(profile_path gemini-pro '.router.pass1')" ]]; then
   if (( gemini_pro_pass >= 3 )); then
     gemini_pro_route="$(profile_path gemini-pro '.router.pass3_plus')"; gemini_pro_route_reason="pass3_plus(pass=$gemini_pro_pass)"
+    if [[ "$gemini_pro_route" == skip && ",${reviewers//[[:space:]]/}," != *,gemini-pro,* ]]; then
+      gemini_pro_route=""   # not in this round: nothing to decide, roster untouched
+    elif [[ "$gemini_pro_route" == skip ]]; then
+      # Decided here, before the model probe below, so a seat that sits out
+      # costs nothing. Counted over the distinct names, trimmed at the ends only,
+      # as dispatch reads them: a misspelled name must still reach its check.
+      _gp_others=0; _gp_rest=""
+      while IFS= read -r _gp_r; do
+        [[ -z "$_gp_r" || "$_gp_r" == gemini-pro ]] && continue
+        _gp_rest="$_gp_rest,$_gp_r"
+        seat_can_start "$_gp_r" && _gp_others=$((_gp_others + 1))
+      done < <(printf '%s\n' "$reviewers" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++')
+      if (( _gp_others >= 2 )); then
+        echo "run_reviewers: gemini-pro sits out pass $gemini_pro_pass (router.pass3_plus is skip; pin --gemini-pro-route to run it)" >&2
+        reviewers="${_gp_rest#,}"
+        gemini_pro_route=""
+      else
+        echo "run_reviewers: gemini-pro stays for pass $gemini_pro_pass: only $_gp_others other seat(s) can start" >&2
+        gemini_pro_route="$(profile_path gemini-pro '.router.pass2')"
+        gemini_pro_route_reason="pass3_plus_kept(pass=$gemini_pro_pass)"
+      fi
+      unset _gp_others _gp_rest _gp_r
+    fi
   elif (( gemini_pro_pass == 2 )); then
     gemini_pro_route="$(profile_path gemini-pro '.router.pass2')"; gemini_pro_route_reason="pass2"
   else
@@ -2175,69 +2281,6 @@ run_codex() {
   # Previous version ended with `printf` whose success (exit 0) masked every
   # upstream reviewer failure.
   return "$rc"
-}
-
-# openrouter_key: resolve the OpenRouter API key. Env var wins; the key file
-# (~/.config/openrouter/key, single line, chmod 600) is the persistent home.
-# Prints the key and returns 0, or returns 1 when neither source exists —
-# callers use it both as a getter and as an availability probe.
-openrouter_key() {
-  # CROSS_REVIEW_OPENROUTER off (the default since 2026-09-07) means the lane
-  # does not exist for this run, key or no key. Enforced in the KEY GETTER
-  # rather than at the dispatch case because every OpenRouter path -- the
-  # rotation pool, the or_fallback rescue, a hand-passed --reviewers glm --
-  # goes through here, and a switch that only covered the roster would still
-  # let an explicit or a fallback dispatch spend money on it.
-  cr_openrouter_on || return 1
-  if [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
-    printf '%s' "$OPENROUTER_API_KEY"
-    return 0
-  fi
-  local f="$HOME/.config/openrouter/key"
-  if [[ -s "$f" ]]; then
-    tr -d '[:space:]' <"$f"
-    return 0
-  fi
-  return 1
-}
-
-# moonshot_key: same getter/probe contract as openrouter_key, for the direct
-# Moonshot platform API (the kimi27 rotation seat and the kimi baseline share
-# this billing rail). Env var wins; ~/.config/moonshot/key (single line,
-# chmod 600) is the persistent home.
-moonshot_key() {
-  if [[ -n "${MOONSHOT_API_KEY:-}" ]]; then
-    printf '%s' "$MOONSHOT_API_KEY"
-    return 0
-  fi
-  local f="$HOME/.config/moonshot/key"
-  if [[ -s "$f" ]]; then
-    tr -d '[:space:]' <"$f"
-    return 0
-  fi
-  return 1
-}
-
-# zai_key: same getter/probe contract again, for the Z.ai Coding Plan lane that
-# serves the glm-coding baseline. $ZAI_API_KEY (or $Z_AI_API_KEY, which is what
-# Z.ai's own docs print) wins; ~/.config/zai/key (single line, chmod 600) is the
-# persistent home. Deliberately NOT gated on CROSS_REVIEW_OPENROUTER: this lane
-# talks to Z.ai directly, and killing OpenRouter must not kill the baseline.
-zai_key() {
-  if [[ -n "${ZAI_API_KEY:-}" ]]; then
-    printf '%s' "$ZAI_API_KEY"
-    return 0
-  fi
-  if [[ -n "${Z_AI_API_KEY:-}" ]]; then
-    printf '%s' "$Z_AI_API_KEY"
-    return 0
-  fi
-  local f="$HOME/.config/zai/key"
-  if [[ -s "$f" ]]; then
-    tr -d '[:space:]' <"$f"
-    return 0
-  fi
-  return 1
 }
 
 # The Coding Plan's OpenAI-compatible chat-completions endpoint. Overridable
