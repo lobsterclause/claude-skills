@@ -961,16 +961,23 @@ codex_pass="${_pc:-1}"
 #   pass 1, diff <  router.small_diff_lines   router.pass1_small  (hydrogen:xhigh)
 #   pass 1, size unknown                      router.pass1
 #   pass 2                                    router.pass2        (hydrogen:high)
-#   pass 3+                                   router.pass3_plus   (hydrogen:medium)
+#   pass 3+                                   router.pass3_plus   (skip)
 #
-# Pass 3+ stops at medium on purpose, exactly as codex's ladder does: nothing
-# measured says a confirmation pass at `low` still catches regressions, and a
-# re-pass that silently stops looking is worse than an expensive one.
+# pass3_plus is a route like the others, or the word "skip" (owner, 2026-12-24):
+# the seat sits the round out. Of 139 pass-3+ laps since 2026-12-08, 106 hit the
+# shared Google quota and 9 finished, and those laps spent quota that passes 1
+# and 2 then lacked. The skip is said on stderr and leaves no gemini-pro meta,
+# so no ledger row reads as a review or a failure. Two things keep the seat, on
+# the pass-2 route: fewer than two OTHER reviewers in the round, or a pinned
+# --gemini-pro-route (which never reaches this table).
+#
+# If a later pass is ever routed again, medium is the floor: nothing measured
+# says a confirmation pass at `low` still catches regressions.
 #
 # WHY Neon takes the big first look, for now: Argon took it until agy stopped
 # listing it (2026-12-04, #251), then Hydrogen. Gemini 4 Neon, listed
 # 2026-11-18 and described as a fast, mid-priced model built for coding and
-# agentic work, is on trial at XHigh until the 2026-12-21 review (#253). The
+# agentic work, is on trial at XHigh until the 2027-01-07 review (#253). The
 # other passes stay on Hydrogen, so measure_gemini_route.sh can compare
 # neon:xhigh with hydrogen:xhigh on ok runs.
 #
@@ -1022,6 +1029,23 @@ if [[ -n "$gemini_pro_route" ]]; then
 elif [[ -n "$(profile_path gemini-pro '.router.pass1')" ]]; then
   if (( gemini_pro_pass >= 3 )); then
     gemini_pro_route="$(profile_path gemini-pro '.router.pass3_plus')"; gemini_pro_route_reason="pass3_plus(pass=$gemini_pro_pass)"
+    if [[ "$gemini_pro_route" == skip ]]; then
+      # Distinct names other than gemini-pro, spaces around commas allowed, as
+      # the dispatch loop reads the list.
+      _gp_others="$(printf '%s' "${reviewers//[[:space:]]/}" | tr ',' '\n' | grep -v -x -e gemini-pro -e '' | sort -u)"
+      _gp_n_others="$(printf '%s' "$_gp_others" | grep -c . || true)"
+      if (( _gp_n_others >= 2 )); then
+        if [[ ",${reviewers//[[:space:]]/}," == *,gemini-pro,* ]]; then
+          echo "run_reviewers: gemini-pro sits out pass $gemini_pro_pass (router.pass3_plus is skip; pin --gemini-pro-route to run it)" >&2
+          reviewers="$(printf '%s' "${reviewers//[[:space:]]/}" | tr ',' '\n' | grep -v -x -e gemini-pro -e '' | paste -sd, -)"
+        fi
+        gemini_pro_route=""
+      else
+        gemini_pro_route="$(profile_path gemini-pro '.router.pass2')"
+        gemini_pro_route_reason="pass3_plus_kept(pass=$gemini_pro_pass,others=$_gp_n_others)"
+      fi
+      unset _gp_others _gp_n_others
+    fi
   elif (( gemini_pro_pass == 2 )); then
     gemini_pro_route="$(profile_path gemini-pro '.router.pass2')"; gemini_pro_route_reason="pass2"
   else
