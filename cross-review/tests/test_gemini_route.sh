@@ -114,9 +114,11 @@ case "$MODEL" in *Low*) bad "a confirmation pass was routed to Low" ;; *) ok "no
 
 echo "── router: pass3_plus = skip (the live value since 2026-12-24) ──"
 jq '.["gemini-pro"].router.pass3_plus = "skip"' "$FIX" >"$T/pskip.json"
-# A stand-in codex, and no key for glm-coding: the other seats only have to be
-# in the roster for the count, not to review anything.
+# A stand-in codex, and a curl that fails so glm-coding can start (it has a key)
+# without touching the network.
 printf '#!/bin/sh\necho "No findings."\n' >"$T/bin/codex"; chmod +x "$T/bin/codex"
+printf '#!/bin/sh\nexit 7\n' >"$T/bin/curl"; chmod +x "$T/bin/curl"
+export ZAI_API_KEY=fixture
 skip_run() { CROSS_REVIEW_PROFILES_FILE="$T/pskip.json" run "$@"; }
 prior_passes "$T/big" sk3 2
 skip_run "$T/big" sk3 --allow-full-rereview --reviewers "codex, gemini-pro, glm-coding"
@@ -130,14 +132,18 @@ assert_eq "pass 2 still runs the seat" "$MODEL" "Gemini Hydrogen (High)"
 prior_passes "$T/big" skf 2
 skip_run "$T/big" skf --allow-full-rereview --reviewers codex,codex,gemini-pro
 assert_eq "one other reviewer (listed twice): the seat stays, on the pass-2 route" "$MODEL" "Gemini Hydrogen (High)"
-assert_eq "the reason says why it stayed" "$(field route_reason)" "pass3_plus_kept(pass=3,others=1)"
+assert_eq "the reason says why it stayed" "$(field route_reason)" "pass3_plus_kept(pass=3)"
+prior_passes "$T/big" skk 2
+ZAI_API_KEY="" skip_run "$T/big" skk --allow-full-rereview --reviewers codex,gemini-pro,glm-coding
+assert_eq "two others named but one has no key: the seat stays" "$MODEL" "Gemini Hydrogen (High)"
+grep -q "only 1 other seat(s) can start" "$T/log-skk" && ok "keeping the seat is announced" || bad "no reason given"
 prior_passes "$T/big" sks 2
 skip_run "$T/big" sks --allow-full-rereview
 assert_eq "gemini-pro alone: the round is not emptied" "$MODEL" "Gemini Hydrogen (High)"
 prior_passes "$T/big" sko 2
 skip_run "$T/big" sko --allow-full-rereview --reviewers codex,gemini-pro,glm-coding --gemini-pro-route argon:high
 assert_eq "a pinned route runs the seat on pass 3" "$MODEL" "Gemini Argon (High)"
-rm -f "$T/bin/codex"
+rm -f "$T/bin/codex" "$T/bin/curl"; unset ZAI_API_KEY
 
 echo "── router: no pass context (plain checkout, no subject id) ──"
 ARGV="$T/argv-noctx"; rm -f "$ARGV"

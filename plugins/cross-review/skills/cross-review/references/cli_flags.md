@@ -43,7 +43,7 @@ Binary: `agy` (Google Antigravity CLI). Verify with `agy --version`. Install: `c
 > | `neon:xhigh` (pass 1, diff of 80+ lines; trial to 2027-01-07) | `Gemini Neon (XHigh)` |
 > | `hydrogen:xhigh` (pass 1, smaller diff) | `Gemini Hydrogen (XHigh)` |
 > | `hydrogen:high` (pass 2) | `Gemini Hydrogen (High)` |
-> | `skip` (pass 3+) | none: the seat sits out unless fewer than two other reviewers are in the round, which keeps it on the pass 2 route |
+> | `skip` (pass 3+) | none: the seat sits out unless fewer than two other reviewers can start, which keeps it on the pass 2 route |
 >
 > The table lives in `reviewer_profiles.json` (`gemini-pro.routes` / `.router`); default timeout 900s. `antigravity` (Gemini 3.8 Flash) was retired 2026-11-14. **Do not add agy's `--effort`:** probed 2026-11-14 on agy 1.5.9, `--model "Gemini 4 Hydrogen (Low)" --effort high` is rejected (`--effort is not supported for model`); the level is part of the display name.
 

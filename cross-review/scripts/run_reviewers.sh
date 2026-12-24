@@ -968,8 +968,8 @@ codex_pass="${_pc:-1}"
 # shared Google quota and 9 finished, and those laps spent quota that passes 1
 # and 2 then lacked. The skip is said on stderr and leaves no gemini-pro meta,
 # so no ledger row reads as a review or a failure. Two things keep the seat, on
-# the pass-2 route: fewer than two OTHER reviewers in the round, or a pinned
-# --gemini-pro-route (which never reaches this table).
+# the pass-2 route: fewer than two OTHER seats that can start (a name with no key
+# or CLI does not count), or a pinned --gemini-pro-route, which runs as pinned.
 #
 # If a later pass is ever routed again, medium is the floor: nothing measured
 # says a confirmation pass at `low` still catches regressions.
@@ -991,6 +991,7 @@ codex_pass="${_pc:-1}"
 # the profile's `.model` (the pass-1 default): a typo must not silently change
 # what a round costs. Fail closed against the profile's `routes` keys.
 gemini_pro_route_reason=""
+gemini_pro_may_skip=0
 gemini_pro_diff_lines=""
 gemini_pro_pass="${_pc:-1}"
 case "$gemini_pro_pass" in ''|*[!0-9]*) gemini_pro_pass=1 ;; esac
@@ -1030,21 +1031,12 @@ elif [[ -n "$(profile_path gemini-pro '.router.pass1')" ]]; then
   if (( gemini_pro_pass >= 3 )); then
     gemini_pro_route="$(profile_path gemini-pro '.router.pass3_plus')"; gemini_pro_route_reason="pass3_plus(pass=$gemini_pro_pass)"
     if [[ "$gemini_pro_route" == skip ]]; then
-      # Distinct names other than gemini-pro, spaces around commas allowed, as
-      # the dispatch loop reads the list.
-      _gp_others="$(printf '%s' "${reviewers//[[:space:]]/}" | tr ',' '\n' | grep -v -x -e gemini-pro -e '' | sort -u)"
-      _gp_n_others="$(printf '%s' "$_gp_others" | grep -c . || true)"
-      if (( _gp_n_others >= 2 )); then
-        if [[ ",${reviewers//[[:space:]]/}," == *,gemini-pro,* ]]; then
-          echo "run_reviewers: gemini-pro sits out pass $gemini_pro_pass (router.pass3_plus is skip; pin --gemini-pro-route to run it)" >&2
-          reviewers="$(printf '%s' "${reviewers//[[:space:]]/}" | tr ',' '\n' | grep -v -x -e gemini-pro -e '' | paste -sd, -)"
-        fi
-        gemini_pro_route=""
-      else
-        gemini_pro_route="$(profile_path gemini-pro '.router.pass2')"
-        gemini_pro_route_reason="pass3_plus_kept(pass=$gemini_pro_pass,others=$_gp_n_others)"
-      fi
-      unset _gp_others _gp_n_others
+      # Decided at dispatch, where the availability checks live: the seat only
+      # sits out when two other seats can really start. Until then it carries
+      # the pass-2 route, which is what it runs on if it stays.
+      gemini_pro_may_skip=1
+      gemini_pro_route="$(profile_path gemini-pro '.router.pass2')"
+      gemini_pro_route_reason="pass3_plus_kept(pass=$gemini_pro_pass)"
     fi
   elif (( gemini_pro_pass == 2 )); then
     gemini_pro_route="$(profile_path gemini-pro '.router.pass2')"; gemini_pro_route_reason="pass2"
@@ -3648,6 +3640,37 @@ for r in "${raw_requested[@]}"; do
   seen="$seen$r,"
   requested+=("$r")
 done
+
+# seat_can_start <reviewer>: would the dispatch loop below launch this seat?
+# Mirrors that loop's own checks; keep the two in step.
+seat_can_start() {
+  case "$1" in
+    codex|kimi) command -v "$1" >/dev/null 2>&1 ;;
+    gemini-pro) command -v agy >/dev/null 2>&1 ;;
+    glm-coding) command -v curl >/dev/null 2>&1 && zai_key >/dev/null 2>&1 ;;
+    kimi27|kimi3) command -v curl >/dev/null 2>&1 && moonshot_key >/dev/null 2>&1 ;;
+    glm|deepseek|mimo|minimax|qwen|devstral|laguna|kat|north|nemotron|spark|seed|grok|longcat|inkling)
+      command -v curl >/dev/null 2>&1 && openrouter_key >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# router.pass3_plus = skip: gemini-pro sits out when two other seats can start.
+if [[ "$gemini_pro_may_skip" == 1 && "$seen" == *,gemini-pro,* ]]; then
+  _gp_others=0; _gp_rest=()
+  for r in "${requested[@]}"; do
+    [[ "$r" == gemini-pro ]] && continue
+    _gp_rest+=("$r")
+    seat_can_start "$r" && _gp_others=$((_gp_others + 1))
+  done
+  if (( _gp_others >= 2 )); then
+    echo "run_reviewers: gemini-pro sits out pass $gemini_pro_pass (router.pass3_plus is skip; pin --gemini-pro-route to run it)" >&2
+    requested=("${_gp_rest[@]}")
+  else
+    echo "run_reviewers: gemini-pro stays for pass $gemini_pro_pass: only $_gp_others other seat(s) can start" >&2
+  fi
+  unset _gp_others _gp_rest
+fi
 
 # Stagger spawns by 2s. Launching all reviewers at t=0 means concurrent
 # auth handshakes and simultaneous first requests against shared upstream
