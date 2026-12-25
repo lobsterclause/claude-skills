@@ -472,6 +472,19 @@ Three checks, from a drain on 2026-12-15 where one PR waited on a label:
    the user tells you to in chat for this PR, and a PR comment says so. Post that comment
    after reading the label back, not before.
 
+**Typecheck with every tsconfig the verify script uses, not only the build one.**
+In kindred-mama-ai the evals and tests are covered by `functions-core/tsconfig.test.json`
+alone. On #5323 (2026-12-24) the build config was clean and a homelab verify then
+failed on one `role: string`. `grep tsc7 .claude/verify.sh` lists them.
+
+**A test that fails only in pre-push, never on the homelab box, may be a difference
+between the two checkouts.** The worktree bootstrap clones `ci/node_modules`; the
+homelab copy has only tracked files. On #5323 two `ci/__tests__` files started a nested
+vitest that found `ci/`'s lockfile and deleted the outer run's module cache
+(`ENOTEMPTY`). The first fix cost a verify and a push because the second file had the
+same bug. When a failure comes from something shared (a cache, a port, a fixed path),
+find every test that touches it and probe each one before pushing again.
+
 **Run the repo's security scanner on the files you changed before pushing a fix,
 test fixtures included.** A `<script>` literal in a test file cost a full CI cycle.
 
@@ -520,7 +533,8 @@ is stale — and it evaluates the whole command string BEFORE any of it executes
 would have made it current has not been posted yet when the hook looks. Post in one
 call, merge in the next. Same family: the shared main checkout blocks any command text
 containing `git merge`, `git merge-tree` or `git merge-base` even behind a `cd` — run
-those as `git -C <your-worktree> …`.
+those as `git -C <your-worktree> …`. The hook also needs a literal repository: `gh pr merge N -R
+$R` is refused, `gh pr merge N -R owner/name` is not (2026-12-24).
 
 **The author can merge a PR out from under your fix.** #3687 merged (by Gabriel, at the
 reviewed head) while its pass-2 fixes were being written on its branch. The push then
@@ -595,6 +609,9 @@ and the covering suites into the fix step, not into CI.
 - **Overlapping-surface PRs stay serial relative to each other**: before pipelining N+1,
   check `gh pr view --json files` overlap with N. If they touch the same files, hold N+1
   until N merges (its review would be against a base about to move).
+- An issue-drain driver on the same repo merges on its own schedule, and under
+  `strict: true` each of its merges puts your PR BEHIND (#5323 fell behind twice on
+  2026-12-24). Your waiter must exit on BEHIND, not only on pass or fail.
 - When N merges, the base advances under N+1. Don't auto-rebase; re-check before
   finalizing: if a reviewer flags a "deletion you didn't make", suspect stale base, not
   your diff — and check overlap with the PR you just merged before trusting any finding
