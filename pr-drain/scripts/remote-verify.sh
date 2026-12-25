@@ -121,11 +121,13 @@ case "$WAIT_SECONDS" in 0) ;; *[!0-9]* | ??????* | 0*) echo "RV_WAIT_SECONDS mus
 [ "$WAIT_SECONDS" -le 86400 ] || { echo "RV_WAIT_SECONDS must be a whole number from 0 to 86400" >&2; finish 2; }
 # wait_quiet: return once rverify-gate.sh finds the box quiet and holds it.
 # Ends the run with 95 when time is up, or 98 when three looks in a row could
-# not judge the box (ssh or docker down).
+# not judge the box (ssh or docker down). Each look is cut off after 90 s on
+# the box (a hung docker daemon; the gate itself may wait 60 s for the lock), so
+# the wait can run over by at most one look.
 wait_quiet() {
   local start=$SECONDS bad=0 why rc left msg
   while :; do
-    why=$("${SSH[@]}" "bash -s -- $BASE $IMAGE rv-hold-$N $MAX_LOAD" < "$SCRIPT_DIR/rverify-gate.sh"); rc=$?
+    why=$("${SSH[@]}" "timeout -k 5 90 bash -s -- $BASE $IMAGE rv-hold-$N $MAX_LOAD" < "$SCRIPT_DIR/rverify-gate.sh"); rc=$?
     left=$((WAIT_SECONDS - (SECONDS - start)))
     case "$rc" in
       0) HELD=1; echo "$HOSTK is quiet ($why) after $((SECONDS - start))s"; return 0;;

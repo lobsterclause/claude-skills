@@ -474,7 +474,7 @@ check "busy then quiet: verify runs and exits 0" 0 $?
 W="$T/outw1/rverify-probe.log"
 check "looked three times" 3 "$(grep -c . "$T/gate1.args")"
 check "paused 30s between looks" "30 30" "$(tr '\n' ' ' < "$T/sleep1" | sed 's/ $//')"
-check "gate arguments" "bash -s -- /srv/ci/work/rverify kma-verify:22-java rv-hold-probe 20" "$(head -n 1 "$T/gate1.args")"
+check "gate arguments, with a time limit" "timeout -k 5 90 bash -s -- /srv/ci/work/rverify kma-verify:22-java rv-hold-probe 20" "$(head -n 1 "$T/gate1.args")"
 cmp -s "$T/gate1" "$S/rverify-gate.sh"; check "gate is sent rverify-gate.sh" 0 $?
 grep -q "^waiting for firebird: load 63.10, needs below 20 (up to" "$W"; check "log names the load" 0 $?
 grep -q "^waiting for firebird: running: rv-other (up to" "$W"; check "log names the other verify" 0 $?
