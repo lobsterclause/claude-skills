@@ -73,7 +73,9 @@ case "$cmd" in
     ans=$(head -n 1 "$GATE_SEQ")
     [ "$(wc -l < "$GATE_SEQ")" -gt 1 ] && { tail -n +2 "$GATE_SEQ" > "$GATE_SEQ.n"; mv "$GATE_SEQ.n" "$GATE_SEQ"; }
     echo "${ans#* }"; exit "${ans%% *}" ;;
-  "docker rm -f rv-hold-"*) [ -n "${HOLDLOG:-}" ] && echo "$cmd" >> "$HOLDLOG"; exit 0 ;;
+  # HOLD_GONE: a file that, while it exists, says the hold has ended (once).
+  "docker ps --format "*"grep -qx rv-hold-"*) [ -n "${HOLD_GONE:-}" ] && [ -f "$HOLD_GONE" ] && { rm "$HOLD_GONE"; exit 1; }; exit "${HOLD_CHECK_RC:-0}" ;;
+  *"docker rm -f rv-hold-"*) [ -n "${HOLDLOG:-}" ] && echo "$cmd" >> "$HOLDLOG"; exit 0 ;;
   *"tar -xzf -"*) mkdir -p "$SHIP" && "$REAL_TAR" -xzf - -C "$SHIP"; rc=$?
     # EDIT_FILE: an edit made while the working copy streams.
     [ -n "${EDIT_FILE:-}" ] && echo edit >> "$EDIT_FILE"; exit $rc ;;
@@ -465,6 +467,7 @@ done
 check "bad RV_CPUS .out" "verify exit=2" "$(cat "$T/out/rv-probe.out")"
 
 # The wait for a quiet firebird. A stub sleep records the pauses.
+HRE='rv-hold-probe-[0-9]+-[0-9]+'
 mkdir -p "$T/nosleep"
 # shellcheck disable=SC2016 # expands in the stub, not here
 printf '#!/bin/bash\necho "$1" >> "$SLEEPLOG"\n' > "$T/nosleep/sleep"; chmod +x "$T/nosleep/sleep"
@@ -474,13 +477,14 @@ check "busy then quiet: verify runs and exits 0" 0 $?
 W="$T/outw1/rverify-probe.log"
 check "looked three times" 3 "$(grep -c . "$T/gate1.args")"
 check "paused 30s between looks" "30 30" "$(tr '\n' ' ' < "$T/sleep1" | sed 's/ $//')"
-check "gate arguments, with a time limit" "timeout -k 5 90 bash -s -- /srv/ci/work/rverify kma-verify:22-java rv-hold-probe 20" "$(head -n 1 "$T/gate1.args")"
+check "gate arguments, with a time limit" "timeout -k 5 90 bash -s -- /srv/ci/work/rverify kma-verify:22-java HOLD 20" "$(head -n 1 "$T/gate1.args" | sed -E "s/$HRE/HOLD/")"
 cmp -s "$T/gate1" "$S/rverify-gate.sh"; check "gate is sent rverify-gate.sh" 0 $?
 grep -q "^waiting for firebird: load 63.10, needs below 20 (up to" "$W"; check "log names the load" 0 $?
 grep -q "^waiting for firebird: running: rv-other (up to" "$W"; check "log names the other verify" 0 $?
 grep -q "^firebird is quiet (load 4.20)" "$W"; check "log says when it got quiet" 0 $?
 check "the header is still the first line" "host=firebird" "$(sed -n '1s/ .*//p' "$W")"
-check "the hold is dropped once" "docker rm -f rv-hold-probe" "$(cat "$T/hold1")"
+check "the hold is dropped once" "timeout -k 5 30 docker rm -f HOLD" "$(sed -E "s/$HRE/HOLD/" "$T/hold1")"
+check "the dropped hold is the one taken" "$(grep -oE "$HRE" "$T/gate1.args" | sort -u)" "$(grep -oE "$HRE" "$T/hold1")"
 
 echo "75 load 63.10, needs below 20" > "$T/seq2"
 OUTDIR="$T/outw2" run 0 "$T/shipw2" GATE_SEQ="$T/seq2" RV_WAIT_SECONDS=0 SETUPLOG="$T/setupw2" HOLDLOG="$T/hold2" 2> "$T/err2"
@@ -496,6 +500,20 @@ OUTDIR="$T/outw3" run 0 "$T/shipw3" GATE_SEQ="$T/seq2" RV_WAIT_SECONDS=2 2>/dev/
 echo "255 " > "$T/seq4"
 OUTDIR="$T/outw4" run 0 "$T/shipw4" GATE_SEQ="$T/seq4" GATELOG="$T/gate4" SLEEPLOG="$T/sleep4" PATH="$T/nosleep:$PATH"; check "a box that can't be checked exits 98" 98 $?
 check "after three looks" 3 "$(grep -c . "$T/gate4.args")"
+echo "255 " > "$T/seq8"
+OUTDIR="$T/outw8" run 0 "$T/shipw8" GATE_SEQ="$T/seq8" RV_WAIT_SECONDS=0 2>/dev/null; check "unreachable with no time left is 98, not 95" 98 $?
+
+# The hold ended before the verify could start (a laptop that slept).
+touch "$T/gone9"
+OUTDIR="$T/outw9" run 0 "$T/shipw9" HOLD_GONE="$T/gone9" GATELOG="$T/gate9"; check "ended hold: verify still runs" 0 $?
+check "ended hold: the box is checked again" 2 "$(grep -c . "$T/gate9.args")"
+touch "$T/gone10"; printf '0 load 1.00\n75 running: rv-other\n' > "$T/seq10"
+OUTDIR="$T/outw10" run 0 "$T/shipw10" HOLD_GONE="$T/gone10" GATE_SEQ="$T/seq10" RV_WAIT_SECONDS=0 CMDLOG="$T/cmd10" RMLOG="$T/rm10" 2>/dev/null
+check "ended hold on a busy box exits 95" 95 $?
+check "ended hold on a busy box: no verify" 1 "$(exists "$T/cmd10")"
+check "ended hold on a busy box: the box is cleaned" cleanup "$(cat "$T/rm10" 2>/dev/null)"
+OUTDIR="$T/outw11" run 0 "$T/shipw11" HOLD_CHECK_RC=255 GATELOG="$T/gate11"; check "a failed hold check goes on" 0 $?
+check "a failed hold check doesn't look again" 1 "$(grep -c . "$T/gate11.args")"
 
 OUTDIR="$T/outw5" run 0 "$T/shipw5" GATE_SEQ="$T/seq2" GATELOG="$T/gate5" RV_NO_WAIT=1; check "RV_NO_WAIT=1 runs on a busy box" 0 $?
 check "RV_NO_WAIT=1 does not look" 1 "$(exists "$T/gate5.args")"
@@ -503,7 +521,7 @@ grep -q "^RV_NO_WAIT=1: not checking" "$T/outw5/rverify-probe.log"; check "RV_NO
 BOX=thunderbird OUTDIR="$T/outw6" run 0 "$T/shipw6" GATE_SEQ="$T/seq2" GATELOG="$T/gate6"; check "thunderbird does not wait" 0 $?
 check "thunderbird is not checked" 1 "$(exists "$T/gate6.args")"
 OUTDIR="$T/outw7" FAKE_SETUP_FAIL=1 run 0 "$T/shipw7" HOLDLOG="$T/hold7" >/dev/null; check "setup failure after the gate exits 98" 98 $?
-check "a failed setup drops the hold" "docker rm -f rv-hold-probe" "$(cat "$T/hold7" 2>/dev/null)"
+check "a failed setup drops the hold" 1 "$(grep -cE "docker rm -f $HRE\$" "$T/hold7" 2>/dev/null)"
 for n in -1 1h 08 86401 100000; do
   run 0 "$T/ship-c" RV_WAIT_SECONDS="$n" >/dev/null 2>&1; check "RV_WAIT_SECONDS=$n exits 2" 2 $?
 done
@@ -520,7 +538,7 @@ case "$1" in
 esac
 STUB
 # shellcheck disable=SC2016 # expands in the stub, not here
-printf '#!/bin/bash\ntouch "$GB/locked"\n' > "$GB/bin/flock"
+printf '#!/bin/bash\n[ -z "${FLOCK_RC:-}" ] || exit "$FLOCK_RC"\ntouch "$GB/locked"\n' > "$GB/bin/flock"
 chmod +x "$GB/bin/docker" "$GB/bin/flock"
 gate() { # loadavg container-names [env...]
   local l=$1 names=$2; shift 2
@@ -542,6 +560,8 @@ web
 rv-hold-b"); check "another verify or hold is busy" 75 $?
 check "both are named" "running: rv-a rv-hold-b" "$out"
 out=$(gate 30.00 rv-a); check "both reasons are given" "load 30.00, needs below 20; running: rv-a" "$out"
+gate 1.00 web FLOCK_RC=75 >/dev/null; check "a held lock is busy" 75 $?
+gate 1.00 web FLOCK_RC=66 >/dev/null; check "a broken lock is not busy" 1 $?
 gate 1.00 web DOCKER_PS_FAIL=1 >/dev/null; check "docker ps failure is not quiet" 1 $?
 gate 1.00 web LOADAVG_FILE="$GB/none" >/dev/null; check "unreadable load is not quiet" 1 $?
 gate 1.00 web DOCKER_RUN_FAIL=1 >/dev/null; check "a hold that can't start is not quiet" 1 $?

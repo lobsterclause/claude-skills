@@ -17,7 +17,14 @@ set -u -o pipefail
 base=$1 image=$2 hold=$3 max=$4
 HOLD_SECONDS=900
 mkdir -p "$base" || exit 1
-if ! { exec 9< "$base" && flock -w 60 9; }; then echo "cannot lock $base" >&2; exit 1; fi
+exec 9< "$base" || { echo "cannot open $base" >&2; exit 1; }
+# Another run's prune or setup may hold the lock for a while: that is busy.
+flock -w 60 -E 75 9; rc=$?
+case "$rc" in
+  0) ;;
+  75) echo "another run holds the lock on $base"; exit 75 ;;
+  *) echo "cannot lock $base" >&2; exit 1 ;;
+esac
 
 names=$(docker ps --format '{{.Names}}') || { echo "cannot list running containers" >&2; exit 1; }
 others=$(printf '%s\n' "$names" | awk '/^rv-/ { printf "%s%s", sep, $0; sep = " " }')

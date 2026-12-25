@@ -106,9 +106,10 @@ if [ "${RV_BUILD_IMAGE:-0}" = 1 ]; then printf '%s\n' "$IMAGE_DOCKERFILE" | "${S
 # write fails, exit 94: never report a result nobody can read.
 # It first drops this run's hold on the box, if there is one; a failure there
 # is ignored because the hold ends by itself.
-HELD=0
+# The name is this run's alone, so it can never drop another run's hold.
+HELD=0; HOLD="rv-hold-$N-$$-$RANDOM"
 finish() {
-  [ "$HELD" = 0 ] || "${SSH[@]}" "docker rm -f rv-hold-$N" < /dev/null > /dev/null 2>&1
+  [ "$HELD" = 0 ] || "${SSH[@]}" "timeout -k 5 30 docker rm -f $HOLD" < /dev/null > /dev/null 2>&1
   echo "verify exit=$1" > "$OUT" || { echo "cannot write $OUT"; exit 94; }
   exit "$1"
 }
@@ -120,25 +121,26 @@ case "$CPUS" in [1-9] | [12][0-9] | 3[0-2]) ;; *) echo "RV_CPUS must be a whole 
 case "$WAIT_SECONDS" in 0) ;; *[!0-9]* | ??????* | 0*) echo "RV_WAIT_SECONDS must be a whole number from 0 to 86400" >&2; finish 2;; esac
 [ "$WAIT_SECONDS" -le 86400 ] || { echo "RV_WAIT_SECONDS must be a whole number from 0 to 86400" >&2; finish 2; }
 # wait_quiet: return once rverify-gate.sh finds the box quiet and holds it.
-# Ends the run with 95 when time is up, or 98 when three looks in a row could
-# not judge the box (ssh or docker down). Each look is cut off after 90 s on
+# Returns 95 when time is up, or 98 when three looks in a row, or every look
+# there was time for, could not judge the box (ssh or docker down). Each look is cut off after 90 s on
 # the box (a hung docker daemon; the gate itself may wait 60 s for the lock), so
 # the wait can run over by at most one look.
 wait_quiet() {
-  local start=$SECONDS bad=0 why rc left msg
+  local start=$SECONDS bad=0 busy="" why rc left msg
   while :; do
-    why=$("${SSH[@]}" "timeout -k 5 90 bash -s -- $BASE $IMAGE rv-hold-$N $MAX_LOAD" < "$SCRIPT_DIR/rverify-gate.sh"); rc=$?
+    why=$("${SSH[@]}" "timeout -k 5 90 bash -s -- $BASE $IMAGE $HOLD $MAX_LOAD" < "$SCRIPT_DIR/rverify-gate.sh"); rc=$?
     left=$((WAIT_SECONDS - (SECONDS - start)))
     case "$rc" in
       0) HELD=1; echo "$HOSTK is quiet ($why) after $((SECONDS - start))s"; return 0;;
-      75) bad=0;;
+      75) bad=0; busy=$why;;
       *) bad=$((bad + 1)); why="could not check the box (exit $rc)"
-         [ "$bad" -lt 3 ] || { echo "$why three times in a row"; finish 98; };;
+         [ "$bad" -lt 3 ] || { echo "$why three times in a row"; return 98; };;
     esac
     if [ "$left" -le 0 ]; then
-      msg="$HOSTK never got quiet in ${WAIT_SECONDS}s ($why). Nothing was verified. Rerun later, use thunderbird, or set RV_NO_WAIT=1 to start anyway."
+      [ -n "$busy" ] || { echo "$why, and the ${WAIT_SECONDS}s wait is over"; return 98; }
+      msg="$HOSTK never got quiet in ${WAIT_SECONDS}s ($busy). Nothing was verified. Rerun later, use thunderbird, or set RV_NO_WAIT=1 to start anyway."
       echo "$msg"; echo "$msg" >&4
-      finish 95
+      return 95
     fi
     echo "waiting for $HOSTK: $why (up to ${left}s more)"
     sleep $((left < 30 ? left : 30))
@@ -157,7 +159,7 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   echo "cmd=${RV_CMD:-pnpm verify}"
   if [ "$HOSTK" = firebird ]; then
     if [ "${RV_NO_WAIT:-0}" = 1 ]; then echo "RV_NO_WAIT=1: not checking whether $HOSTK is quiet"
-    else wait_quiet; fi
+    else wait_quiet || finish $?; fi
   fi
   # Remove what earlier runs left on the box when their local script died
   # before its own cleanup (a session that ended, an ssh drop). It runs before
@@ -312,6 +314,16 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   if [ "${RV_GH_TOKEN:-0}" = 1 ]; then
     { printf 'NODE_AUTH_TOKEN='; gh auth token; } | "${SSH[@]}" "umask 077; cat > $D/tok.env" || fail_clean 96
     ENVF="--env-file $D/tok.env"
+  fi
+  # The hold outlasts setup and shipping many times over, but a laptop that
+  # slept in between can come back to a hold that has ended, with another run on
+  # the box. Then wait again. Only grep's 1 means gone; an ssh failure doesn't.
+  if [ "$HELD" = 1 ]; then
+    "${SSH[@]}" "docker ps --format '{{.Names}}' | grep -qx $HOLD" < /dev/null
+    if [ $? = 1 ]; then
+      echo "the hold on $HOSTK ended before the verify could start; checking the box again"
+      HELD=0; wait_quiet || fail_clean $?
+    fi
   fi
   # RV_INSTALL overrides the install step (default: pnpm frozen install at the repo root).
   "${SSH[@]}" "cd $D/w && docker run --rm $LIM $ENVF --user \$(id -u):\$(id -g) --name rv-$N -v $D:/m -w /m/w -e HOME=/tmp -e TMPDIR=/m/tmp -e CI=1 -e COREPACK_HOME=/tmp/.corepack $IMAGE bash -c 'set -e; git config --global --add safe.directory \"*\"; while IFS= read -r -d \"\" p; do (mkdir -p \"\$p\" && cd \"\$p\" && git init -q && git -c user.email=v@v -c user.name=v add -A -f && git -c user.email=v@v -c user.name=v commit -q --allow-empty -m snap) || exit 1; done < /m/gitlinks; git init -q; git -c user.email=v@v -c user.name=v add -A -f; git -c user.email=v@v -c user.name=v commit -q -m snap; mkdir -p /tmp/bin; corepack enable --install-directory /tmp/bin; export PATH=/tmp/bin:\$PATH; ${RV_INSTALL:-pnpm install --frozen-lockfile} 2>&1 | tail -3; ${RV_CMD:-pnpm verify} 2>&1'"
