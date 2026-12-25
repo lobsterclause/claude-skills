@@ -1,0 +1,39 @@
+name: pr-drain tests
+
+# Offline tests for the pr-drain skill's scripts: a fake ssh and a fake gh stand
+# in for the homelab boxes and GitHub, so nothing leaves the runner.
+
+on:
+  pull_request:
+    paths:
+      - "pr-drain/**"
+      - ".github/workflows/pr-drain-tests.yml"
+  push:
+    branches: [master]
+    paths:
+      - "pr-drain/**"
+      - ".github/workflows/pr-drain-tests.yml"
+  # By hand, for when a pull request or push started no run:
+  #   gh workflow run pr-drain-tests.yml --ref <branch>
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run every pr-drain test
+        run: |
+          # Run them all before failing, so one red test doesn't hide another.
+          fail=0
+          for t in pr-drain/tests/*.test.sh; do
+            echo "::group::$t"
+            bash "$t" || { fail=1; echo "::error::$t failed"; }
+            echo "::endgroup::"
+          done
+          exit "$fail"
