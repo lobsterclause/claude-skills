@@ -108,7 +108,10 @@ PASS_KEY_FIXED="2026-12-08"
 # steps down (effort_source "escalated_on_findings" in codex.meta.json). Next
 # look: run with --since 2026-11-22 and compare escalated passes with inherited
 # ones -- does `high` find more on a pass that follows a Critical/High?
-REVIEW_DUE="${CROSS_REVIEW_EFFORT_REVIEW_DUE:-2026-12-22}"
+# Reviewed 2026-12-24: KEPT by the owner. On pass 2+, 27 escalated runs averaged
+# 1.77 findings and 233 runs at the config level 1.21; no run hit the account
+# limit. Next look in six months.
+REVIEW_DUE="${CROSS_REVIEW_EFFORT_REVIEW_DUE:-2027-06-24}"
 
 since="$PASS_KEY_FIXED"
 if_due=0
