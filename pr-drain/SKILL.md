@@ -31,6 +31,8 @@ A unit that issue-drain parked at the review gate cannot be resumed: `parked` is
 
 Writing the result back to issue-drain does not work yet (issue-drain #109). `state record --unit <n> --state merged` refuses a unit that is `parked` or `blocked`, since those states are terminal, and it also refuses a unit that has no `units/<n>/` folder, which happens when the unit was parked before `unit-prepare` ran. `post-merge` then closes nothing. So put `Closes #<issue>` in the body of each hand-finished PR, and the merge closes the unit's issue. If a PR merges without one, ask the user before closing the issue: post a comment through `issue-drain gh-write comment`, then close it. (2026-12-17: U6 closed through `Closes`; U10 needed the manual close.)
 
+The unit's review passes were posted by the drain's GitHub App, and `cross-review-currency.sh` counts no record from a bot. A parked PR with a CLEAN pass from the App therefore still shows `cross-review/current` red. Read those passes and the diff, then post your own record on the current head and say whose passes it rests on. (Three PRs in the 2026-12-25 drain.)
+
 ## Architecture: run inline
 
 You do all three jobs — orchestrate, review, fix. Context stays hot across PRs
@@ -154,6 +156,9 @@ acquired in a one-shot tool call as advisory at best.
    - **Wrong library major** — four reviewers called a Terraform stack syntactically
      invalid using provider v4 syntax against a v5 pin; `tofu validate` → Success. Check
      the pinned version before believing a "this cannot even parse" claim.
+   - **Wrong unit for a setting** — two providers read `FUNCTIONS_DISCOVERY_TIMEOUT=60` as
+     60 milliseconds. The installed firebase-tools multiplies it by 1000. Open the line in
+     the installed package that parses the setting before you believe either reading.
    - **Permission borrowed from a sibling method** — "the provider calls
      `projects.getBillingInfo`, which needs `billing.resourceAssociations.list`". The
      call was real; the permission belongs to `billingAccounts.projects.list`, a different
@@ -393,6 +398,14 @@ acquired in a one-shot tool call as advisory at best.
    `status` (`queued`, not `in_progress`) before suspecting a wedged runner, and
    do not "fix" it by re-running, which only adds load.
 
+   **If runners are idle and a check stays queued, read the run's status, not the job's.**
+   The run can be `pending`: GitHub still holds it in its concurrency group although the run
+   before it is already cancelled. The job says `queued`, and a sandbox dispatcher that
+   lists `?status=queued` never sees it. On 2026-12-25 a PR left draft and got a push within
+   five seconds. Nine workflows started twice, and two of the second runs stayed `pending`
+   for 11 minutes. `gh api 'repos/<owner>/<repo>/actions/runs?status=pending'` finds them.
+   Cancel and rerun those runs.
+
    **A security-scanner artifact's result COUNT is not its blocking count.** Semgrep SARIF
    keeps `nosemgrep`-suppressed findings in `runs[0].results`, annotated
    `"suppressions": [{"kind": "inSource"}]`, and excludes them from the `--error` exit
@@ -410,6 +423,41 @@ acquired in a one-shot tool call as advisory at best.
 6. **Merge** happens via the poller (or manually: `gh pr merge <n> --squash
    --match-head-commit <sha>`). The SHA binding is non-negotiable: it is the only thing
    that prevents merging a head some concurrent process force-pushed under you.
+7. **Read the deploy that the merge starts.** On 2026-12-25 an update of development tools
+   passed every check, and the deploy it started then failed. firebase-tools gives the
+   functions 10 seconds to load, they needed 6 to 7 on a quiet runner, and this one was
+   busy. Compare the failed step's timing with earlier good runs before you blame the diff.
+   Rerun a deploy only while its commit is still the base tip. After that, a rerun puts old
+   code over new.
+
+## Dependency PRs (Dependabot)
+
+These rules come from the 2026-12-25 drain.
+
+- **Merge them back to back when the base is `strict`.** A merge that changes the lockfile
+  makes Dependabot rebase its other open PRs within minutes, and each rebase starts a full
+  CI run. A merge that leaves the package files alone causes no rebase, so do not wait for
+  one: those PRs only fall behind. (One repo, 12-18 to 12-25: nine merges without a
+  lockfile change and no rebase, one with it and three.) Merging a PR of your own in
+  between wastes the runs the last rebase paid for.
+- **When the next one is only behind, run `gh pr update-branch`.** It keeps the versions you
+  checked, and the merge proof in step 1 applies. Do it only on the PR that merges next:
+  Dependabot stops rebasing a PR once someone else has pushed to it.
+- **A rebase replaces the head, and can change what the PR installs.** The new head is one
+  fresh commit, so the merge proof does not apply. Dependabot resolves again, so indirect
+  packages can move to versions published hours ago. Compare the lockfile entries (name,
+  version, hash) of the old and new head. If they match, your earlier check still holds. If
+  not, check each new entry's hash against the registry, whether it has an install script,
+  and its publish date, and read the diff of anything less than a day old.
+- **Green can mean that nobody installed it.** One PR dropped a package that another one
+  needs on the image's Python version. Every check passed, because CI never built that
+  image. Find the job that installs this lockfile. If there is none, install it
+  yourself on the same runtime version, in a throwaway container.
+- **Bumping a tool that your workflows run changes those workflows.** List what they rely
+  on: output text they search for, flags, exit codes, internals that a script copies. Then
+  compare those files in the two published packages. One PR in that drain moved
+  firebase-tools, which runs every deploy of its repo. The deploy step searches its output
+  for one exact sentence, and no test would have caught a rewording.
 
 ## The fleet and the toolchain can fail mid-drain (each cost a round-trip)
 
@@ -525,6 +573,12 @@ head on 2026-09-03 (the rerun was green, by luck). Capture `vrc=$?` from the ver
 itself and `exit 1` before the push. In the same family: a wait loop of the shape
 `until ! pgrep -f 'pnpm verify'` matches its OWN command line and never exits — the
 chain sat wedged for 20 minutes. Wait on a lock or a file, not on a process-name grep.
+
+**A poll loop that hides its errors looks like waiting.** `x=$(gh api ... 2>/dev/null) ||
+{ sleep 10; continue; }` with a mistake in its `--jq` filter fails on every pass and
+prints nothing. On 2026-12-25 one did that for two minutes while the job it was meant to
+restart ran on. Keep the error text, stop after a few failed reads in a row, and run the
+loop once against a finished run before you rely on it.
 
 **The merge-gate hook inspects your COMMAND TEXT before it runs.** A PreToolUse hook
 rejects any Bash call containing `gh pr merge N` while the newest review record for N
@@ -726,10 +780,31 @@ and the covering suites into the fix step, not into CI.
   heartbeat is armed without checking its scheduled time is actually in the future — a
   lapsed wakeup that you believe is armed leaves the loop with no fallback at all (this
   happened once in the live drain; the user caught it, not the process).
+- **A sleeping Mac stops every watcher, and nothing says so.** On 2026-12-25 a 60-second
+  wait took 17 minutes: the Mac was plugged in and fully charged, and it went to sleep after
+  one idle minute. A gap between two timestamps is the tell, and
+  `pmset -g log | grep 'Entering Sleep'` confirms it. Start watchers with
+  `caffeinate -s -i <command>`, or attach it to a running one with
+  `caffeinate -s -i -w <pid>`. Either way it ends when the watcher does. `-i` alone is not
+  enough: the Mac slept five more times that morning with it running. `-s` only works on
+  power, not on battery.
 - A poller that exits on "runner lost communication with the server" is an infra death,
   not a code failure — Dagger Check may have already passed. Rerun the failed job once,
   relaunch the poller on the same SHA, and note which step the runner died in (a new
   resource-heavy step can be what killed the box).
+  If the job dies after the same number of minutes each time, its host stopped it. A
+  sandbox dispatcher can cap a container's age below the job's `timeout-minutes`. On
+  2026-12-25 one stopped any PR job that reached 20 minutes, and GitHub showed only "lost
+  communication with the server". Rerun it when the box is quieter. Raising
+  `timeout-minutes` changes nothing. The cap counts the container's age, idle time included,
+  so a short job can be stopped too. Its later steps then show as failed because checkout
+  never finished, which reads like a broken rule (kindred-mama-ai #5425, PR Guards).
+
+  If a job keeps running into its own time limit, list the last 30 runs of that workflow
+  with the runner each one landed on, before you read the diff. On 2026-12-25 one PR's
+  Semgrep run was cancelled twice at 15 minutes. On one host all 20 finished scans had
+  passed in 74 to 132 seconds; on the other, 8 of 15 had hit the limit. The same commit
+  scanned in 21 seconds on the Mac. Restart the run until it lands on the healthy host.
 - **Arm a poller only once the rerun is visible.** `gh run rerun --failed` returns before
   the new attempt registers. A poller started in that window reads the old `failure`
   conclusion at the same SHA and exits `TERMINAL_FAIL` on its first poll (#4222,
