@@ -16,10 +16,14 @@
 # RV_PRUNE_HOURS (default 6) and mounted by no running container
 # (rverify-prune.sh): a run whose local script died leaves its folder behind.
 #
+# On firebird a run first waits for a quiet box: 1-minute load below 20 and no
+# other rv-* container (rverify-gate.sh). The log says what it is waiting for.
+#
 # Exit status is the remote verify's exit code (same N as the .out file), 93
-# if the log could not be opened, or 94 if the .out file could not be written.
-# (A verify that itself exits 93 or 94 reads the same; the log tells them
-# apart.)
+# if the log could not be opened, 94 if the .out file could not be written, or
+# 95 if firebird never got quiet (nothing was verified: rerun later or use
+# thunderbird). (A verify that itself exits 93 to 95 reads the same; the log
+# tells them apart.)
 # Before #204 the script always exited 0, so a background caller saw success
 # on a failed verify.
 #
@@ -27,6 +31,12 @@
 #   $RV_OUT_DIR/rverify-<name>.log   full log (ANSI colour included)
 #   $RV_OUT_DIR/rv-<name>.out        "verify exit=N" -- written LAST; poll for it
 #   RV_CMD overrides the command (default `pnpm verify`) to run one test file.
+#   RV_CPUS sets the container's CPU limit, a whole number from 1 to 32
+#     (default 6 on firebird, 14 on thunderbird).
+#   RV_WAIT_SECONDS bounds the wait for a quiet firebird, 0 to 86400 (default
+#     3600: two verifies of up to 15 minutes ahead of this one plus a busy
+#     half hour of CI). 0 looks once.
+#   RV_NO_WAIT=1 starts on firebird without looking at all.
 #   RV_SSH overrides the ssh command for the chosen host (test seam; see
 #   pr-drain/tests/remote-verify.test.sh).
 #
@@ -48,8 +58,11 @@
 #  * `git config safe.directory` is required (bind-mounted dir owner differs).
 #  * macOS tar adds xattr headers; COPYFILE_DISABLE=1 keeps the noise down.
 #  * firebird: /srv/ci/work/.admin-home is root-owned; use /srv/ci/work/rverify.
-#  * Run at most two at once per host; firebird shares its cores with CI.
-#    On thunderbird run ONE at a time (next point).
+#  * Run ONE at a time per host. firebird has 32 threads and CI's Dagger
+#    engines may use 42 between them (1-4: 8 each, 5-6: 5 each), so CI alone
+#    can fill it. On 2026-12-25 a 14-CPU verify beside three heavy CI jobs took
+#    the load to 60-100, and two kma verifies failed on subprocess and hook
+#    timeouts in three unrelated test files. Hence 6 CPUs and the wait.
 #  * thunderbird is pinned to its first CPU and that CPU's 16 GB of memory
 #    (2026-12-24). A memory stick on the second CPU (DIMM_F1) is failing, and
 #    correcting its errors slows everything that touches that half: the same
@@ -61,15 +74,18 @@ WT="$1"; N="$2"; HOSTK="$3"
 # Resolved before the `cd "$WT"` below, for rverify-prune.sh.
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PRUNE_HOURS="${RV_PRUNE_HOURS:-6}"
+WAIT_SECONDS="${RV_WAIT_SECONDS:-3600}"
+MAX_LOAD=20
 OUTD="${RV_OUT_DIR:-$HOME/.pr-drain/wt}"; mkdir -p "$OUTD"
 # kma-verify:22-java = kma-verify:22 + JRE + pre-baked Firestore/PubSub emulator jars (FIREBASE_EMULATORS_PATH).
 # Rollback: RV_IMAGE=kma-verify:22. Dockerfile: ~/.pr-drain/img/Dockerfile.kma-verify-22-java (on boxes: ~/rv-img/).
 IMAGE="${RV_IMAGE:-kma-verify:22-java}"
 IMAGE_DOCKERFILE='FROM node:22-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends jq shellcheck ripgrep zsh bsdmainutils && rm -rf /var/lib/apt/lists/*'
+case "$HOSTK" in firebird) CPUS="${RV_CPUS:-6}";; *) CPUS="${RV_CPUS:-14}";; esac
 case "$HOSTK" in
-  firebird)    SSH=(ssh -i "$HOME/firebird-handoff/id_ed25519" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 admin@100.119.118.118); BASE=/srv/ci/work/rverify; LIM="--cpus=14 --memory=16g";;
-  thunderbird) SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 thunderbird); BASE=/home/admin/rverify; LIM="--cpus=14 --memory=12g --cpuset-cpus=0-7,16-23 --cpuset-mems=0";;
+  firebird)    SSH=(ssh -i "$HOME/firebird-handoff/id_ed25519" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 admin@100.119.118.118); BASE=/srv/ci/work/rverify; LIM="--cpus=$CPUS --memory=16g";;
+  thunderbird) SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 thunderbird); BASE=/home/admin/rverify; LIM="--cpus=$CPUS --memory=12g --cpuset-cpus=0-7,16-23 --cpuset-mems=0";;
   *) echo "unknown host '$HOSTK'" >&2; exit 2;;
 esac
 # RV_SSH is one executable path (may contain spaces), never word-split.
@@ -88,13 +104,48 @@ D=$BASE/$N; LOG=$OUTD/rverify-$N.log; OUT=$OUTD/rv-$N.out; rm -f "$OUT"
 if [ "${RV_BUILD_IMAGE:-0}" = 1 ]; then printf '%s\n' "$IMAGE_DOCKERFILE" | "${SSH[@]}" "docker build -q -t kma-verify:22 -"; exit $?; fi
 # Every exit after this point writes the result a caller polls for. If that
 # write fails, exit 94: never report a result nobody can read.
-finish() { echo "verify exit=$1" > "$OUT" || { echo "cannot write $OUT"; exit 94; }; exit "$1"; }
+# It first drops this run's hold on the box, if there is one; a failure there
+# is ignored because the hold ends by itself.
+HELD=0
+finish() {
+  [ "$HELD" = 0 ] || "${SSH[@]}" "docker rm -f rv-hold-$N" < /dev/null > /dev/null 2>&1
+  echo "verify exit=$1" > "$OUT" || { echo "cannot write $OUT"; exit 94; }
+  exit "$1"
+}
 # At least 1: the age is all that guards a live run before its container
 # starts, and 0 would let a prune take a folder that is still being shipped.
 # Checked after the old .out is gone, so a caller never reads that as this run's.
 case "$PRUNE_HOURS" in *[!0-9]* | ?????* | 0*) echo "RV_PRUNE_HOURS must be a whole number of hours from 1 to 9999" >&2; finish 2;; esac
+case "$CPUS" in [1-9] | [12][0-9] | 3[0-2]) ;; *) echo "RV_CPUS must be a whole number from 1 to 32" >&2; finish 2;; esac
+case "$WAIT_SECONDS" in 0) ;; *[!0-9]* | ??????* | 0*) echo "RV_WAIT_SECONDS must be a whole number from 0 to 86400" >&2; finish 2;; esac
+[ "$WAIT_SECONDS" -le 86400 ] || { echo "RV_WAIT_SECONDS must be a whole number from 0 to 86400" >&2; finish 2; }
+# wait_quiet: return once rverify-gate.sh finds the box quiet and holds it.
+# Ends the run with 95 when time is up, or 98 when three looks in a row could
+# not judge the box (ssh or docker down).
+wait_quiet() {
+  local start=$SECONDS bad=0 why rc left msg
+  while :; do
+    why=$("${SSH[@]}" "bash -s -- $BASE $IMAGE rv-hold-$N $MAX_LOAD" < "$SCRIPT_DIR/rverify-gate.sh"); rc=$?
+    left=$((WAIT_SECONDS - (SECONDS - start)))
+    case "$rc" in
+      0) HELD=1; echo "$HOSTK is quiet ($why) after $((SECONDS - start))s"; return 0;;
+      75) bad=0;;
+      *) bad=$((bad + 1)); why="could not check the box (exit $rc)"
+         [ "$bad" -lt 3 ] || { echo "$why three times in a row"; finish 98; };;
+    esac
+    if [ "$left" -le 0 ]; then
+      msg="$HOSTK never got quiet in ${WAIT_SECONDS}s ($why). Nothing was verified. Rerun later, use thunderbird, or set RV_NO_WAIT=1 to start anyway."
+      echo "$msg"; echo "$msg" >&4
+      finish 95
+    fi
+    echo "waiting for $HOSTK: $why (up to ${left}s more)"
+    sleep $((left < 30 ? left : 30))
+  done
+}
 # The block's output goes to $LOG, opened once on fd 3 (a second open of a
 # FIFO log can block forever). If it can't be opened, fail here with 93.
+# fd 4 keeps the caller's stderr for the one message it should see directly.
+exec 4>&2
 exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
 {
   cd "$WT" || finish 97
@@ -102,6 +153,10 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   # Which command this run is for. issue-drain's stamp-remote-pass reads it: a
   # run of one test file must not count as the full verify.
   echo "cmd=${RV_CMD:-pnpm verify}"
+  if [ "$HOSTK" = firebird ]; then
+    if [ "${RV_NO_WAIT:-0}" = 1 ]; then echo "RV_NO_WAIT=1: not checking whether $HOSTK is quiet"
+    else wait_quiet; fi
+  fi
   # Remove what earlier runs left on the box when their local script died
   # before its own cleanup (a session that ended, an ssh drop). It runs before
   # setup, so a box too full for setup's mkdir still gets its space back; an

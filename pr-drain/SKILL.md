@@ -314,7 +314,12 @@ acquired in a one-shot tool call as advisory at best.
    `scripts/remote-verify.sh <worktree> <name> <firebird|thunderbird>` runs the same
    `pnpm verify` in a Docker container on a homelab box (~8-15 min, results as
    `rv-<name>.out`). Its traps are in the script header (user mapping, `TMPDIR` on the
-   same mount, tool-complete image). Only a verify of the exact commit you push counts.
+   same mount, tool-complete image). firebird shares its cores with CI, so a verify there
+   gets 6 CPUs (`RV_CPUS`, 1-32, overrides on either box) and first waits until the
+   1-minute load is below 20 and no other `rv-*` container runs. The log says what it is
+   waiting for. After an hour (`RV_WAIT_SECONDS`) it exits 95: nothing was verified, so
+   rerun later or use thunderbird, and don't read it as a red. `RV_NO_WAIT=1` skips the
+   wait. Allow for the wait in any timeout around the script. Only a verify of the exact commit you push counts.
    **Do not reach for `SKIP_PREPUSH=1` or `--no-verify` when a hook fails in a fresh
    worktree.** Under auto mode the permission classifier refuses both as undermining
    oversight, even with a green remote verify (2026-12-02). Make the worktree real first,

@@ -35,6 +35,7 @@
 # pass 1: prune-before-failed-setup and the re-created-folder case are red
 # against 1346f7b.
 # Host limits: thunderbird's cpuset (red against 2a20878).
+# CPU limit and the wait for a quiet firebird: red against a6716d2.
 # Usage: bash pr-drain/tests/remote-verify.test.sh   (exit 0 = all pass)
 set -u
 S=${PROBE_S:-"$(cd "$(dirname "$0")/../scripts" && pwd)"}
@@ -65,6 +66,14 @@ cat > "$FSSH" <<'FAKE'
 #!/bin/bash
 cmd="$*"
 case "$cmd" in
+  # The gate. GATE_SEQ is a file of answers, one per look, "<rc> <text>"; the
+  # last one repeats. Without it the box is quiet.
+  *"bash -s -- "*" rv-hold-"*) [ -n "${GATELOG:-}" ] && { echo "$cmd" >> "$GATELOG.args"; cat > "$GATELOG"; } || cat >/dev/null
+    [ -n "${GATE_SEQ:-}" ] || { echo "load 1.00"; exit 0; }
+    ans=$(head -n 1 "$GATE_SEQ")
+    [ "$(wc -l < "$GATE_SEQ")" -gt 1 ] && { tail -n +2 "$GATE_SEQ" > "$GATE_SEQ.n"; mv "$GATE_SEQ.n" "$GATE_SEQ"; }
+    echo "${ans#* }"; exit "${ans%% *}" ;;
+  "docker rm -f rv-hold-"*) [ -n "${HOLDLOG:-}" ] && echo "$cmd" >> "$HOLDLOG"; exit 0 ;;
   *"tar -xzf -"*) mkdir -p "$SHIP" && "$REAL_TAR" -xzf - -C "$SHIP"; rc=$?
     # EDIT_FILE: an edit made while the working copy streams.
     [ -n "${EDIT_FILE:-}" ] && echo edit >> "$EDIT_FILE"; exit $rc ;;
@@ -86,7 +95,8 @@ chmod +x "$FSSH"
 run() { # rc ship-dir [env...]
   local rc=$1 ship=$2; shift 2
   # Pin the knobs a caller's shell may have exported; cases override after.
-  env RV_INCLUDE_UNTRACKED=0 RV_BUILD_IMAGE=0 RV_GH_TOKEN=0 RV_SSH="$FSSH" RV_OUT_DIR="${OUTDIR:-$T/out}" SHIP="$ship" FAKE_RC="$rc" "$@" \
+  env -u RV_CPUS -u RV_WAIT_SECONDS RV_NO_WAIT=0 \
+    RV_INCLUDE_UNTRACKED=0 RV_BUILD_IMAGE=0 RV_GH_TOKEN=0 RV_SSH="$FSSH" RV_OUT_DIR="${OUTDIR:-$T/out}" SHIP="$ship" FAKE_RC="$rc" "$@" \
     bash "$S/remote-verify.sh" "${REPO:-$R}" probe "${BOX:-firebird}"
 }
 
@@ -438,6 +448,102 @@ limits() { grep -o -- 'docker run --rm --cpus[^/]*--user' "$1" | sed 's/ *--user
 BOX=thunderbird run 0 "$T/ship-tb" CMDLOG="$T/cmd-tb" >/dev/null 2>&1
 check "thunderbird is pinned to its first half" "--cpus=14 --memory=12g --cpuset-cpus=0-7,16-23 --cpuset-mems=0" "$(limits "$T/cmd-tb")"
 run 0 "$T/ship-fb" CMDLOG="$T/cmd-fb" >/dev/null 2>&1
-check "firebird is not pinned" "--cpus=14 --memory=16g" "$(limits "$T/cmd-fb")"
+check "firebird gets 6 CPUs and is not pinned" "--cpus=6 --memory=16g" "$(limits "$T/cmd-fb")"
+
+# RV_CPUS: a whole number from 1 to 32, on either box.
+for n in 1 9 10 32; do
+  run 0 "$T/ship-c" CMDLOG="$T/cmd-c" RV_CPUS=$n >/dev/null 2>&1
+  check "RV_CPUS=$n is used" "--cpus=$n --memory=16g" "$(limits "$T/cmd-c")"
+done
+BOX=thunderbird run 0 "$T/ship-c" CMDLOG="$T/cmd-c" RV_CPUS=8 >/dev/null 2>&1
+check "RV_CPUS works on thunderbird" "--cpus=8 --memory=12g --cpuset-cpus=0-7,16-23 --cpuset-mems=0" "$(limits "$T/cmd-c")"
+for n in 0 33 06 6.5 -1 100 "6 --privileged" abc; do
+  rm -f "$T/cmd-c"
+  run 0 "$T/ship-c" CMDLOG="$T/cmd-c" RV_CPUS="$n" >/dev/null 2>&1; check "RV_CPUS='$n' exits 2" 2 $?
+  check "RV_CPUS='$n' starts nothing" 1 "$(exists "$T/cmd-c")"
+done
+check "bad RV_CPUS .out" "verify exit=2" "$(cat "$T/out/rv-probe.out")"
+
+# The wait for a quiet firebird. A stub sleep records the pauses.
+mkdir -p "$T/nosleep"
+# shellcheck disable=SC2016 # expands in the stub, not here
+printf '#!/bin/bash\necho "$1" >> "$SLEEPLOG"\n' > "$T/nosleep/sleep"; chmod +x "$T/nosleep/sleep"
+printf '75 load 63.10, needs below 20\n75 running: rv-other\n0 load 4.20\n' > "$T/seq1"
+OUTDIR="$T/outw1" run 0 "$T/shipw1" GATE_SEQ="$T/seq1" GATELOG="$T/gate1" HOLDLOG="$T/hold1" SLEEPLOG="$T/sleep1" PATH="$T/nosleep:$PATH"
+check "busy then quiet: verify runs and exits 0" 0 $?
+W="$T/outw1/rverify-probe.log"
+check "looked three times" 3 "$(grep -c . "$T/gate1.args")"
+check "paused 30s between looks" "30 30" "$(tr '\n' ' ' < "$T/sleep1" | sed 's/ $//')"
+check "gate arguments" "bash -s -- /srv/ci/work/rverify kma-verify:22-java rv-hold-probe 20" "$(head -n 1 "$T/gate1.args")"
+cmp -s "$T/gate1" "$S/rverify-gate.sh"; check "gate is sent rverify-gate.sh" 0 $?
+grep -q "^waiting for firebird: load 63.10, needs below 20 (up to" "$W"; check "log names the load" 0 $?
+grep -q "^waiting for firebird: running: rv-other (up to" "$W"; check "log names the other verify" 0 $?
+grep -q "^firebird is quiet (load 4.20)" "$W"; check "log says when it got quiet" 0 $?
+check "the header is still the first line" "host=firebird" "$(sed -n '1s/ .*//p' "$W")"
+check "the hold is dropped once" "docker rm -f rv-hold-probe" "$(cat "$T/hold1")"
+
+echo "75 load 63.10, needs below 20" > "$T/seq2"
+OUTDIR="$T/outw2" run 0 "$T/shipw2" GATE_SEQ="$T/seq2" RV_WAIT_SECONDS=0 SETUPLOG="$T/setupw2" HOLDLOG="$T/hold2" 2> "$T/err2"
+check "never quiet exits 95" 95 $?
+check "never quiet .out" "verify exit=95" "$(cat "$T/outw2/rv-probe.out")"
+grep -q "firebird never got quiet in 0s (load 63.10" "$T/outw2/rverify-probe.log"; check "never quiet: the log says so" 0 $?
+grep -q "firebird never got quiet in 0s (load 63.10" "$T/err2"; check "never quiet: the caller's stderr says so" 0 $?
+check "never quiet: nothing is set up on the box" 1 "$(exists "$T/setupw2")"
+check "never quiet: no hold to drop" 1 "$(exists "$T/hold2")"
+# A real, short wait ends too (no stub sleep).
+OUTDIR="$T/outw3" run 0 "$T/shipw3" GATE_SEQ="$T/seq2" RV_WAIT_SECONDS=2 2>/dev/null; check "the wait is bounded" 95 $?
+
+echo "255 " > "$T/seq4"
+OUTDIR="$T/outw4" run 0 "$T/shipw4" GATE_SEQ="$T/seq4" GATELOG="$T/gate4" SLEEPLOG="$T/sleep4" PATH="$T/nosleep:$PATH"; check "a box that can't be checked exits 98" 98 $?
+check "after three looks" 3 "$(grep -c . "$T/gate4.args")"
+
+OUTDIR="$T/outw5" run 0 "$T/shipw5" GATE_SEQ="$T/seq2" GATELOG="$T/gate5" RV_NO_WAIT=1; check "RV_NO_WAIT=1 runs on a busy box" 0 $?
+check "RV_NO_WAIT=1 does not look" 1 "$(exists "$T/gate5.args")"
+grep -q "^RV_NO_WAIT=1: not checking" "$T/outw5/rverify-probe.log"; check "RV_NO_WAIT=1 is logged" 0 $?
+BOX=thunderbird OUTDIR="$T/outw6" run 0 "$T/shipw6" GATE_SEQ="$T/seq2" GATELOG="$T/gate6"; check "thunderbird does not wait" 0 $?
+check "thunderbird is not checked" 1 "$(exists "$T/gate6.args")"
+OUTDIR="$T/outw7" FAKE_SETUP_FAIL=1 run 0 "$T/shipw7" HOLDLOG="$T/hold7" >/dev/null; check "setup failure after the gate exits 98" 98 $?
+check "a failed setup drops the hold" "docker rm -f rv-hold-probe" "$(cat "$T/hold7" 2>/dev/null)"
+for n in -1 1h 08 86401 100000; do
+  run 0 "$T/ship-c" RV_WAIT_SECONDS="$n" >/dev/null 2>&1; check "RV_WAIT_SECONDS=$n exits 2" 2 $?
+done
+
+# rverify-gate.sh itself, with stub docker and flock and a fake load file.
+GB="$T/gatebox"; mkdir -p "$GB/bin"; export GB
+cat > "$GB/bin/docker" <<'STUB'
+#!/bin/bash
+case "$1" in
+  ps) [ -n "${DOCKER_PS_FAIL:-}" ] && exit 1; printf '%s\n' "$NAMES" ;;
+  run) [ -f "$GB/locked" ] || exit 71
+    [ -n "${DOCKER_RUN_FAIL:-}" ] && exit 125; echo "$*" > "$GB/run" ;;
+  *) exit 70 ;;
+esac
+STUB
+# shellcheck disable=SC2016 # expands in the stub, not here
+printf '#!/bin/bash\ntouch "$GB/locked"\n' > "$GB/bin/flock"
+chmod +x "$GB/bin/docker" "$GB/bin/flock"
+gate() { # loadavg container-names [env...]
+  local l=$1 names=$2; shift 2
+  rm -f "$GB/run" "$GB/locked"; echo "$l 9.00 9.00 1/100 5" > "$GB/load"
+  env PATH="$GB/bin:$PATH" LOADAVG_FILE="$GB/load" NAMES="$names" "$@" \
+    bash "$S/rverify-gate.sh" "$GB/base" img rv-hold-x 20 2>/dev/null
+}
+out=$(gate 19.99 "web
+my-rv-tool"); check "quiet box exits 0" 0 $?
+check "quiet box reports its load" "load 19.99" "$out"
+check "quiet box is held, under the lock" "run -d --rm --network none --name rv-hold-x img sleep 900" "$(cat "$GB/run" 2>/dev/null)"
+out=$(gate 20.00 web); check "load 20.00 is busy" 75 $?
+check "busy load is named" "load 20.00, needs below 20" "$out"
+check "a busy box is not held" 1 "$(exists "$GB/run")"
+gate 9.50 web >/dev/null; check "loads compare as numbers (9.50)" 0 $?
+gate 100.00 web >/dev/null; check "loads compare as numbers (100.00)" 75 $?
+out=$(gate 1.00 "rv-a
+web
+rv-hold-b"); check "another verify or hold is busy" 75 $?
+check "both are named" "running: rv-a rv-hold-b" "$out"
+out=$(gate 30.00 rv-a); check "both reasons are given" "load 30.00, needs below 20; running: rv-a" "$out"
+gate 1.00 web DOCKER_PS_FAIL=1 >/dev/null; check "docker ps failure is not quiet" 1 $?
+gate 1.00 web LOADAVG_FILE="$GB/none" >/dev/null; check "unreadable load is not quiet" 1 $?
+gate 1.00 web DOCKER_RUN_FAIL=1 >/dev/null; check "a hold that can't start is not quiet" 1 $?
 
 exit $fail
