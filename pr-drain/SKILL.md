@@ -156,6 +156,9 @@ acquired in a one-shot tool call as advisory at best.
    - **Wrong library major** — four reviewers called a Terraform stack syntactically
      invalid using provider v4 syntax against a v5 pin; `tofu validate` → Success. Check
      the pinned version before believing a "this cannot even parse" claim.
+   - **Wrong unit for a setting** — two providers read `FUNCTIONS_DISCOVERY_TIMEOUT=60` as
+     60 milliseconds. The installed firebase-tools multiplies it by 1000. Open the line in
+     the installed package that parses the setting before you believe either reading.
    - **Permission borrowed from a sibling method** — "the provider calls
      `projects.getBillingInfo`, which needs `billing.resourceAssociations.list`". The
      call was real; the permission belongs to `billingAccounts.projects.list`, a different
@@ -394,6 +397,14 @@ acquired in a one-shot tool call as advisory at best.
    half an hour. That is saturation, not breakage — confirm by reading the job's
    `status` (`queued`, not `in_progress`) before suspecting a wedged runner, and
    do not "fix" it by re-running, which only adds load.
+
+   **If runners are idle and a check stays queued, read the run's status, not the job's.**
+   The run can be `pending`: GitHub still holds it in its concurrency group although the run
+   before it is already cancelled. The job says `queued`, and a sandbox dispatcher that
+   lists `?status=queued` never sees it. On 2026-12-25 a PR left draft and got a push within
+   five seconds. Nine workflows started twice, and two of the second runs stayed `pending`
+   for 11 minutes. `gh api 'repos/<owner>/<repo>/actions/runs?status=pending'` finds them.
+   Cancel and rerun those runs.
 
    **A security-scanner artifact's result COUNT is not its blocking count.** Semgrep SARIF
    keeps `nosemgrep`-suppressed findings in `runs[0].results`, annotated
@@ -773,8 +784,10 @@ and the covering suites into the fix step, not into CI.
   wait took 17 minutes: the Mac was plugged in and fully charged, and it went to sleep after
   one idle minute. A gap between two timestamps is the tell, and
   `pmset -g log | grep 'Entering Sleep'` confirms it. Start watchers with
-  `caffeinate -i <command>`, or attach it to a running one with `caffeinate -i -w <pid>`.
-  Either way it ends when the watcher does.
+  `caffeinate -s -i <command>`, or attach it to a running one with
+  `caffeinate -s -i -w <pid>`. Either way it ends when the watcher does. `-i` alone is not
+  enough: the Mac slept five more times that morning with it running. `-s` only works on
+  power, not on battery.
 - A poller that exits on "runner lost communication with the server" is an infra death,
   not a code failure — Dagger Check may have already passed. Rerun the failed job once,
   relaunch the poller on the same SHA, and note which step the runner died in (a new
