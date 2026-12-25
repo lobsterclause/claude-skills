@@ -35,7 +35,8 @@
 #     (default 6 on firebird, 14 on thunderbird).
 #   RV_WAIT_SECONDS bounds the wait for a quiet firebird, 0 to 86400 (default
 #     3600: two verifies of up to 15 minutes ahead of this one plus a busy
-#     half hour of CI). 0 looks once.
+#     half hour of CI). 0 looks once. If the hold on the box ends before the
+#     verify starts (a laptop that slept), the wait starts over.
 #   RV_NO_WAIT=1 starts on firebird without looking at all.
 #   RV_SSH overrides the ssh command for the chosen host (test seam; see
 #   pr-drain/tests/remote-verify.test.sh).
@@ -317,9 +318,10 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   fi
   # The hold outlasts setup and shipping many times over, but a laptop that
   # slept in between can come back to a hold that has ended, with another run on
-  # the box. Then wait again. Only grep's 1 means gone; an ssh failure doesn't.
+  # the box. Then wait again. Only 1 means gone: a docker or ssh failure exits otherwise,
+  # and the verify goes on.
   if [ "$HELD" = 1 ]; then
-    "${SSH[@]}" "docker ps --format '{{.Names}}' | grep -qx $HOLD" < /dev/null
+    "${SSH[@]}" "names=\$(timeout -k 5 30 docker ps --format '{{.Names}}') || exit 2; printf '%s\n' \"\$names\" | grep -qx $HOLD" < /dev/null
     if [ $? = 1 ]; then
       echo "the hold on $HOSTK ended before the verify could start; checking the box again"
       HELD=0; wait_quiet || fail_clean $?

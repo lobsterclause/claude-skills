@@ -74,7 +74,9 @@ case "$cmd" in
     [ "$(wc -l < "$GATE_SEQ")" -gt 1 ] && { tail -n +2 "$GATE_SEQ" > "$GATE_SEQ.n"; mv "$GATE_SEQ.n" "$GATE_SEQ"; }
     echo "${ans#* }"; exit "${ans%% *}" ;;
   # HOLD_GONE: a file that, while it exists, says the hold has ended (once).
-  "docker ps --format "*"grep -qx rv-hold-"*) [ -n "${HOLD_GONE:-}" ] && [ -f "$HOLD_GONE" ] && { rm "$HOLD_GONE"; exit 1; }; exit "${HOLD_CHECK_RC:-0}" ;;
+  # HOLD_DOCKER: run the check itself, with this directory's docker first.
+  *"docker ps --format "*"grep -qx rv-hold-"*) [ -n "${HOLD_DOCKER:-}" ] && { PATH="$HOLD_DOCKER:$PATH" bash -c "$cmd"; exit; }
+    [ -n "${HOLD_GONE:-}" ] && [ -f "$HOLD_GONE" ] && { rm "$HOLD_GONE"; exit 1; }; exit "${HOLD_CHECK_RC:-0}" ;;
   *"docker rm -f rv-hold-"*) [ -n "${HOLDLOG:-}" ] && echo "$cmd" >> "$HOLDLOG"; exit 0 ;;
   *"tar -xzf -"*) mkdir -p "$SHIP" && "$REAL_TAR" -xzf - -C "$SHIP"; rc=$?
     # EDIT_FILE: an edit made while the working copy streams.
@@ -514,6 +516,19 @@ check "ended hold on a busy box: no verify" 1 "$(exists "$T/cmd10")"
 check "ended hold on a busy box: the box is cleaned" cleanup "$(cat "$T/rm10" 2>/dev/null)"
 OUTDIR="$T/outw11" run 0 "$T/shipw11" HOLD_CHECK_RC=255 GATELOG="$T/gate11"; check "a failed hold check goes on" 0 $?
 check "a failed hold check doesn't look again" 1 "$(grep -c . "$T/gate11.args")"
+# The check as the box runs it: only a list without the hold means it ended.
+mkdir -p "$T/hd"; export HDLOG="$T/hd/names"
+printf '#!/bin/bash\nshift 3; exec "$@"\n' > "$T/hd/timeout"
+# shellcheck disable=SC2016 # expands in the stub, not here
+printf '#!/bin/bash\n[ -f "$HDLOG" ] || exit 1\ncat "$HDLOG"\n[ -z "${HD_LIVE:-}" ] || grep -oE "rv-hold-probe-[0-9]+-[0-9]+" "$HD_LIVE"\n' > "$T/hd/docker"
+chmod +x "$T/hd/timeout" "$T/hd/docker"
+OUTDIR="$T/outw12" run 0 "$T/shipw12" HOLD_DOCKER="$T/hd" GATELOG="$T/gate12"; check "docker ps failing at the hold check goes on" 0 $?
+check "docker ps failing is not an ended hold" 1 "$(grep -c . "$T/gate12.args")"
+echo web > "$HDLOG"
+OUTDIR="$T/outw13" run 0 "$T/shipw13" HOLD_DOCKER="$T/hd" HD_LIVE="$T/gate13.args" GATELOG="$T/gate13"
+check "a live hold is recognised" 1 "$(grep -c . "$T/gate13.args")"
+OUTDIR="$T/outw14" run 0 "$T/shipw14" HOLD_DOCKER="$T/hd" GATELOG="$T/gate14"
+check "a list without the hold is an ended hold" 2 "$(grep -c . "$T/gate14.args")"
 
 OUTDIR="$T/outw5" run 0 "$T/shipw5" GATE_SEQ="$T/seq2" GATELOG="$T/gate5" RV_NO_WAIT=1; check "RV_NO_WAIT=1 runs on a busy box" 0 $?
 check "RV_NO_WAIT=1 does not look" 1 "$(exists "$T/gate5.args")"
