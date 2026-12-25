@@ -16,6 +16,9 @@ on:
     paths:
       - "cross-review/**"
       - "plugins/cross-review/**"
+  # By hand, for when a pull request or push started no run (2026-12-23 to 12-24):
+  #   gh workflow run cross-review-tests.yml --ref <branch>
+  workflow_dispatch: {}
 
 jobs:
   test:
