@@ -606,6 +606,15 @@ stale), and open a follow-up PR that says `Refs #N` and why. Check the remote re
 after every push (`git ls-remote`) — a pre-push hook refusal prints in the same
 place as success.
 
+**Another session can finish the queue while yours waits.** On 2026-12-25 (chimeracovers
+#177) the owner's account, probably from a second session, pushed to #174, #176 and #173 and merged all
+three, while this drain spent an hour on reviews and a verify of heads that no longer
+existed. GitHub shows the same login for both. After every wait, and before a new review
+round, verify or push, compare `headRefOid` and `state` with your last pushed SHA. If they
+moved, read the new commits and stop your own round for that PR. When the queue turns out
+to be merged, run the full verify once on the current base: nobody has checked the
+combined result.
+
 **`GOOGLE_APPLICATION_CREDENTIALS` pins a service account over the user's ADC.** A
 `tofu init` 403 naming `claude-dev-automation@…` on a bucket the user can read is that
 env var, not a missing login. `env -u GOOGLE_APPLICATION_CREDENTIALS tofu …` uses the
@@ -793,6 +802,9 @@ and the covering suites into the fix step, not into CI.
   `caffeinate -s -i -w <pid>`. Either way it ends when the watcher does. `-i` alone is not
   enough: the Mac slept five more times that morning with it running. `-s` only works on
   power, not on battery.
+  On battery the Mac slept through both flags that evening: it ran for under a minute
+  every ten, streams were reset, and rounds that take 7 minutes took 2 hours. Check
+  `pmset -g batt` before the first round and ask the user to plug in then, not later.
 - A poller that exits on "runner lost communication with the server" is an infra death,
   not a code failure — Dagger Check may have already passed. Rerun the failed job once,
   relaunch the poller on the same SHA, and note which step the runner died in (a new
