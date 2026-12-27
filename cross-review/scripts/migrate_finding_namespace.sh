@@ -16,6 +16,19 @@
 # coexist, and old findings that are already closed (fixed/dropped/etc.)
 # don't need continuity anyway.
 #
+# Issue #261 is another namespace correction: public forge slugs keep their
+# existing keys. Other SSH absolute paths use remote:host//path (including
+# authority-style ssh:// paths); home-relative paths use remote:host/~/path.
+# Before the correction the old remote:host/path could describe EITHER
+# ssh://host/path OR home-relative scp syntax host:path. Never remap a mixed
+# ledger wholesale: the old id alone cannot separate these repositories.
+# Review and partition events by independently established repo provenance
+# first; if that is unavailable, keep the ambiguous historical ids and
+# start a fresh namespace. This script can't recover that provenance.
+# No SSH connection or remote account/config resolution occurs; usernames
+# remain stripped as before, so distinct home contexts must not be assumed
+# equivalent without independent evidence.
+#
 # Run this BY HAND only if you have currently-OPEN findings under the old
 # namespace whose lifecycle you want to keep tracking under the new id.
 # It rewrites finding_id (and the identity fields anchor_findings.sh /

@@ -11,7 +11,9 @@
 #   DIFFERENT namespaces.
 #
 #   - Has an `origin` remote: "remote:<lowercased host>/<owner>/<repo>",
-#     protocol/credentials/.git-suffix/trailing-slash stripped. Only the
+#     credentials/.git-suffix/trailing-slash stripped. Known public forge
+#     protocols continue sharing one namespace. Other SSH remotes retain
+#     a root marker (//path) or a home-relative marker (/~/path). Only the
 #     HOST is lowercased — owner/repo keep exact case, matching the
 #     already-shipped rule that fingerprint inputs stay case-sensitive
 #     except where explicitly normalized (d619a3b, codex P2 PR #38).
@@ -27,7 +29,7 @@
 # shell options. Callers must have already verified $1 is a real directory.
 
 derive_project() {
-  local repo_root="$1" remote_url host host_lc path_part
+  local repo_root="$1" remote_url host host_lc path_part authority ssh_path forge
 
   remote_url="$(git -C "$repo_root" remote get-url origin 2>/dev/null || true)"
 
@@ -38,17 +40,41 @@ derive_project() {
     host="$remote_url"
     host="${host#*://}"
     host="${host#*@}"
-    # scp-like syntax: git@host:owner/repo -> host/owner/repo
-    if [[ "$remote_url" == *"://"* ]]; then
-      : # already an authority-style URL, host/path split below
-    else
-      # Replacement side unescaped on purpose: bash 3.2 (macOS /bin/bash)
-      # keeps a literal backslash from `\/`, so an ssh remote became
-      # github.com\/owner/repo and an ssh clone got a DIFFERENT project
-      # namespace than an https clone of the same repo — splitting that
-      # repo's ledger history in two on macOS. bash 4+ was unaffected,
-      # which is why only the 3.2 hosts saw it (#160).
-      host="${host/://}"
+    # Public forge paths are repository slugs, not local server paths.
+    # For other SSH hosts, retain an explicit root/home distinction.
+    # Do not infer a forge from a path's shape or lookup server configuration.
+    if [[ "$remote_url" == [sS][sS][hH]://* && "$host" == */* ]]; then
+      authority="${host%%/*}"
+      ssh_path="${host#*/}"
+      forge="$(printf '%s' "$authority" | tr '[:upper:]' '[:lower:]')"
+      case "$forge" in
+        github.com|gitlab.com|bitbucket.org) ;;
+        *)
+          case "$ssh_path" in
+            '~/'*|'~'*/*) ;; # SSH URL's /~user/ syntax is tilde-relative
+            *) host="$authority//$ssh_path" ;;
+          esac
+          ;;
+      esac
+    elif [[ "$remote_url" != *"://"* && "$host" == *:* ]]; then
+      authority="${host%%:*}"
+      ssh_path="${host#*:}"
+      if [[ -n "$authority" && "$authority" != */* && -n "$ssh_path" ]]; then
+        forge="$(printf '%s' "$authority" | tr '[:upper:]' '[:lower:]')"
+        case "$forge" in
+          github.com|gitlab.com|bitbucket.org) host="$authority/${ssh_path#/}" ;;
+          *)
+            case "$ssh_path" in
+              /*|'~/'*|'~'*/*) host="$authority/$ssh_path" ;;
+              *) host="$authority/~/$ssh_path" ;;
+            esac
+            ;;
+        esac
+      else
+        # Retain legacy handling for unsupported/local path syntax.
+        # Replacement side unescaped for Bash 3.2 (#160).
+        host="${host/://}"
+      fi
     fi
     host="${host%/}"
     host="${host%.git}"
