@@ -34,7 +34,7 @@
 # routed through OpenRouter; DeepSeek Flash is the designated cheap fact-check
 # substitute. The falsify-only contract is model-agnostic, so the swap is safe.)
 #
-# Exit: 0 ok (incl. fail-safe keep-all), 2 usage, 1 io error.
+# Exit: 0 ok (incl. fail-safe keep-all), 2 usage/invalid flag, 1 io/configuration error.
 
 set -uo pipefail
 
@@ -77,9 +77,27 @@ done
 command -v jq >/dev/null 2>&1 || { echo "factcheck: jq required" >&2; exit 1; }
 
 _fc_script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+_fc_flags="$_fc_script_dir/lib_flags.sh"
+# Missing or corrupt installed configuration is not an ordinary failed
+# review. Stop before preparing a prompt, dispatching a reviewer or writing
+# a keep-all result that callers could mistake for a successful check.
+flag_config_error() {
+  echo "factcheck: configuration error: missing or invalid lib_flags.sh" >&2
+  exit 1
+}
+[[ -f "$_fc_flags" && -r "$_fc_flags" ]] || flag_config_error
+bash -n "$_fc_flags" || flag_config_error
 # shellcheck source=lib_flags.sh
-. "$_fc_script_dir/lib_flags.sh"
-if cr_openrouter_on; then openrouter_enabled=1; else openrouter_enabled=0; fi
+. "$_fc_flags" || flag_config_error
+declare -F cr_flag >/dev/null && declare -F cr_openrouter_on >/dev/null || flag_config_error
+if cr_openrouter_on; then
+  openrouter_enabled=1
+else
+  # A well-formed disabled predicate returns 1. Other statuses are not OFF.
+  # A malformed user flag still exits 2 from the shared predicate itself.
+  [[ "$?" -eq 1 ]] || flag_config_error
+  openrouter_enabled=0
+fi
 
 if [[ -d "$HOME/.local/bin" && ":$PATH:" != *":$HOME/.local/bin:"* ]]; then PATH="$HOME/.local/bin:$PATH"; fi
 

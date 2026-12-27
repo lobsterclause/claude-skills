@@ -11,6 +11,7 @@ mkdir -p "$T/bin"
 cat >"$T/bin/agy" <<'SH'
 #!/bin/sh
 # Simulate agy being installed but returning empty output.
+if [ -n "${AGY_CALLS:-}" ]; then printf 'called\n' >>"$AGY_CALLS"; fi
 exit 0
 SH
 cat >"$T/bin/curl" <<'SH'
@@ -68,6 +69,49 @@ for reviewer in agy openrouter; do
 # Preserve the shared parser's documented aliases: false/off disable; true/on enable.
 run_case agy off 0 0
 run_case openrouter true 0 1
+
+
+# An incomplete local skill is a configuration failure, not a successful
+# keep-all review. Use only copies of the source and offline fixture input.
+run_bad_library() {
+  local reviewer="$1" kind="$2" broken="$T/broken-$1-$2"
+  local out="$broken/out.json" log="$broken/log" calls="$broken/curl.calls" agy_calls="$broken/agy.calls"
+  mkdir -p "$broken/scripts" "$broken/references"
+  cp "$SCRIPT" "$broken/scripts/"
+  cp "$SKILL_DIR/references/factcheck_prompt.txt" "$broken/references/"
+  local lib="$broken/scripts/lib_flags.sh"
+  case "$kind" in
+    missing) ;;
+    directory) mkdir "$lib" ;;
+    syntax) printf '%s\n' 'cr_openrouter_on() {' >"$lib" ;;
+    source-error) printf '%s\n' 'return 3' >"$lib" ;;
+    missing-predicate) printf '%s\n' 'cr_flag() { printf 0; }' >"$lib" ;;
+    missing-parser) printf '%s\n' 'cr_openrouter_on() { cr_flag; }' >"$lib" ;;
+    invalid-status) printf '%s\n' 'cr_flag() { printf 0; }' 'cr_openrouter_on() { return 3; }' >"$lib" ;;
+  esac
+  local rc=0
+  (
+    export PATH="$T/bin:$HOME/.local/bin:$PATH" OPENROUTER_API_KEY="offline-stub-key" CURL_CALLS="$calls" AGY_CALLS="$agy_calls" CROSS_REVIEW_OPENROUTER=1
+    [[ "$(command -v agy)" == "$T/bin/agy" && "$(command -v curl)" == "$T/bin/curl" ]] || exit 99
+    bash "$broken/scripts/factcheck_findings.sh" --findings "$T/findings.json" --out "$out" --diff "$T/diff.txt" --reviewer "$reviewer" --timeout 2
+  ) >"$log" 2>&1 || rc=$?
+  local label="$reviewer-$kind-library"
+  if [[ "$rc" == 1 ]] && grep -q 'configuration error.*lib_flags.sh' "$log"; then
+    ok "$label explicit configuration failure"
+  else
+    bad "$label no clear configuration failure (exit=$rc)"
+  fi
+  if [[ ! -e "$calls" && ! -e "$agy_calls" && ! -e "$out" ]]; then
+    ok "$label no provider dispatch or success output"
+  else
+    bad "$label provider shim called or success output produced"
+  fi
+}
+for reviewer in agy openrouter; do
+  for kind in missing directory syntax source-error missing-predicate missing-parser invalid-status; do
+    run_bad_library "$reviewer" "$kind"
+  done
+done
 
 echo "══ $PASS passed, $FAIL failed ══"
 [[ "$FAIL" -eq 0 ]]
