@@ -87,6 +87,10 @@ flag_config_error() {
 }
 [[ -f "$_fc_flags" && -r "$_fc_flags" ]] || flag_config_error
 bash -n "$_fc_flags" || flag_config_error
+# Bash imports exported functions from its environment. Presence after a
+# successful source only proves this installed library defines the API if
+# the old names are removed first.
+unset -f cr_flag cr_openrouter_on || flag_config_error
 # shellcheck source=lib_flags.sh
 . "$_fc_flags" || flag_config_error
 declare -F cr_flag >/dev/null && declare -F cr_openrouter_on >/dev/null || flag_config_error
