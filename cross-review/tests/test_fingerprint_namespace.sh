@@ -83,12 +83,24 @@ ns_abs_scp="$(derive_project "$TMP/self-abs-scp")"
 ns_abs_uri="$(derive_project "$TMP/self-abs-uri")"
 ns_rel_scp="$(derive_project "$TMP/self-rel-scp")"
 assert_eq "absolute scp and SSH URL same identity" "$ns_abs_scp" "$ns_abs_uri"
-assert_eq "absolute path retains root marker, host case and repo suffix rules" "$ns_abs_scp" "remote:ssh.example.invalid//srv/git/API"
+assert_eq "absolute path retains root marker, host case and repo suffix rules" "$ns_abs_scp" "remote-ssh:ssh.example.invalid//srv/git/API"
 assert_ne "home-relative scp must not share absolute SSH URL key" "$ns_rel_scp" "$ns_abs_uri"
-assert_eq "home-relative key has its own marker" "$ns_rel_scp" "remote:ssh.example.invalid/~/srv/git/API"
+assert_eq "home-relative key has its own marker" "$ns_rel_scp" "remote-ssh:ssh.example.invalid/~/srv/git/API"
 assert_eq "explicit tilde SCP is equivalent to home-relative SCP" "$(derive_project "$TMP/self-rel-tilde")" "$ns_rel_scp"
 assert_eq "SSH URL tilde path is equivalent to home-relative SCP" "$(derive_project "$TMP/self-rel-uri")" "$ns_rel_scp"
 assert_ne "literal absolute path starting /~/ is not a home-relative path" "$(derive_project "$TMP/self-root-tilde")" "$ns_rel_scp"
+
+mk_repo "$TMP/self-web-abs" "https://ssh.example.invalid//srv/git/API.git"
+mk_repo "$TMP/self-web-rel" "https://ssh.example.invalid/~/srv/git/API.git"
+assert_ne "HTTPS double slash cannot collide with absolute SSH identity" "$(derive_project "$TMP/self-web-abs")" "$ns_abs_uri"
+assert_ne "HTTPS tilde path cannot collide with home-relative SSH identity" "$(derive_project "$TMP/self-web-rel")" "$ns_rel_scp"
+assert_eq "HTTPS old key unchanged" "$(derive_project "$TMP/self-web-abs")" "remote:ssh.example.invalid//srv/git/API"
+mk_repo "$TMP/self-ipv6-scp" "git@[2001:db8::1]:/srv/API.git"
+mk_repo "$TMP/self-ipv6-uri" "ssh://git@[2001:db8::1]/srv/API.git"
+mk_repo "$TMP/self-ipv6-rel" "git@[2001:db8::1]:srv/API.git"
+assert_eq "bracketed IPv6 SCP and SSH URI absolute paths agree" "$(derive_project "$TMP/self-ipv6-scp")" "$(derive_project "$TMP/self-ipv6-uri")"
+assert_eq "bracketed IPv6 host preserved in absolute SSH namespace" "$(derive_project "$TMP/self-ipv6-uri")" "remote-ssh:[2001:db8::1]//srv/API"
+assert_ne "bracketed IPv6 home-relative and root paths differ" "$(derive_project "$TMP/self-ipv6-rel")" "$(derive_project "$TMP/self-ipv6-uri")"
 for host in github.com gitlab.com bitbucket.org; do
   mk_repo "$TMP/forge-$host-scp" "git@$host:Owner/API.git"
   mk_repo "$TMP/forge-$host-uri" "ssh://git@$host/Owner/API.git"
@@ -127,13 +139,23 @@ assert_ne "same finding in two same-basename repos gets different f-<hash> ids v
 
 
 echo "── self-hosted SSH namespace reaches fingerprint ids ──"
-for kind in abs-scp abs-uri rel-scp; do
+for kind in abs-scp abs-uri rel-scp web-abs web-rel ipv6-scp ipv6-uri ipv6-rel; do
   "$FINGERPRINT" --findings "$findings_json" --out "$TMP/$kind.json" --repo-root "$TMP/self-$kind"
 done
 assert_eq "equivalent absolute SSH forms mint same finding id" \
   "$(jq -r '.findings[0].id' "$TMP/abs-scp.json")" "$(jq -r '.findings[0].id' "$TMP/abs-uri.json")"
 assert_ne "absolute and home-relative SSH mint distinct finding ids" \
   "$(jq -r '.findings[0].id' "$TMP/abs-uri.json")" "$(jq -r '.findings[0].id' "$TMP/rel-scp.json")"
+
+
+assert_ne "HTTPS and SSH absolute path mint distinct finding ids" \
+  "$(jq -r '.findings[0].id' "$TMP/web-abs.json")" "$(jq -r '.findings[0].id' "$TMP/abs-uri.json")"
+assert_ne "HTTPS and SSH home-relative path mint distinct finding ids" \
+  "$(jq -r '.findings[0].id' "$TMP/web-rel.json")" "$(jq -r '.findings[0].id' "$TMP/rel-scp.json")"
+assert_eq "IPv6 absolute path forms mint matching finding ids" \
+  "$(jq -r '.findings[0].id' "$TMP/ipv6-scp.json")" "$(jq -r '.findings[0].id' "$TMP/ipv6-uri.json")"
+assert_ne "IPv6 relative vs absolute mint distinct finding ids" \
+  "$(jq -r '.findings[0].id' "$TMP/ipv6-rel.json")" "$(jq -r '.findings[0].id' "$TMP/ipv6-uri.json")"
 
 echo "── fingerprint_findings.sh: --project and --repo-root are mutually exclusive ──"
 if "$FINGERPRINT" --findings "$findings_json" --out "$TMP/out-bad.json" \

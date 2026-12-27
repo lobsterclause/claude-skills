@@ -12,8 +12,9 @@
 #
 #   - Has an `origin` remote: "remote:<lowercased host>/<owner>/<repo>",
 #     credentials/.git-suffix/trailing-slash stripped. Known public forge
-#     protocols continue sharing one namespace. Other SSH remotes retain
-#     a root marker (//path) or a home-relative marker (/~/path). Only the
+#     protocols continue sharing one namespace. Other SSH remotes use
+#     "remote-ssh:<host>//path" or "remote-ssh:<host>/~/path", so even a
+#     marker-shaped HTTP URL cannot collide with them. Only the
 #     HOST is lowercased — owner/repo keep exact case, matching the
 #     already-shipped rule that fingerprint inputs stay case-sensitive
 #     except where explicitly normalized (d619a3b, codex P2 PR #38).
@@ -21,15 +22,15 @@
 #     still unique per checkout, so two no-remote repos with the same
 #     basename in different directories don't collide either.
 #
-#   The "remote:"/"path:" prefix keeps the two kinds of namespace from ever
-#   colliding with each other (a repo literally named "path:/foo" can't
-#   spoof a no-remote fallback, and vice versa).
+#   The "remote:"/"remote-ssh:"/"path:" prefixes keep namespace kinds
+#   distinct (a remote literally named "path:/foo" cannot spoof the
+#   no-remote fallback).
 #
 # Not sourced (no shebang, no set -e of its own) — inherits the caller's
 # shell options. Callers must have already verified $1 is a real directory.
 
 derive_project() {
-  local repo_root="$1" remote_url host host_lc path_part authority ssh_path forge
+  local repo_root="$1" remote_url host host_lc path_part authority ssh_path forge prefix="remote"
 
   remote_url="$(git -C "$repo_root" remote get-url origin 2>/dev/null || true)"
 
@@ -50,6 +51,7 @@ derive_project() {
       case "$forge" in
         github.com|gitlab.com|bitbucket.org) ;;
         *)
+          prefix="remote-ssh"
           case "$ssh_path" in
             '~/'*|'~'*/*) ;; # SSH URL's /~user/ syntax is tilde-relative
             *) host="$authority//$ssh_path" ;;
@@ -57,13 +59,21 @@ derive_project() {
           ;;
       esac
     elif [[ "$remote_url" != *"://"* && "$host" == *:* ]]; then
-      authority="${host%%:*}"
-      ssh_path="${host#*:}"
+      # In bracketed IPv6, internal colons are part of the host; split
+      # at the colon after the closing bracket, not at the first colon.
+      if [[ "$host" == \[*\]:* ]]; then
+        authority="${host%%]*}]"
+        ssh_path="${host#*]:}"
+      else
+        authority="${host%%:*}"
+        ssh_path="${host#*:}"
+      fi
       if [[ -n "$authority" && "$authority" != */* && -n "$ssh_path" ]]; then
         forge="$(printf '%s' "$authority" | tr '[:upper:]' '[:lower:]')"
         case "$forge" in
           github.com|gitlab.com|bitbucket.org) host="$authority/${ssh_path#/}" ;;
           *)
+            prefix="remote-ssh"
             case "$ssh_path" in
               /*|'~/'*|'~'*/*) host="$authority/$ssh_path" ;;
               *) host="$authority/~/$ssh_path" ;;
@@ -87,7 +97,7 @@ derive_project() {
       remote_url=""
     else
       host_lc="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
-      printf 'remote:%s/%s\n' "$host_lc" "$path_part"
+      printf '%s:%s/%s\n' "$prefix" "$host_lc" "$path_part"
       return 0
     fi
   fi
