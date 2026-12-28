@@ -111,7 +111,11 @@ acquired in a one-shot tool call as advisory at best.
    the reviewed commit. Run these in a worktree (`git -C <wt> ...`): the shared-checkout
    hook blocks `git merge-tree` there. Fetch both refs into explicit names, since a bare
    fetch can leave `origin/<base>` or `FETCH_HEAD` pointing somewhere else:
-   `git fetch origin +refs/heads/<base>:refs/remotes/origin/<base> +refs/pull/<n>/head:refs/remotes/origin/pr-<n>`.
+   `git fetch origin +refs/heads/<base>:refs/remotes/origin/<base> +refs/heads/<head branch>:refs/remotes/origin/pr-<n>`.
+   Fetch the head branch, not `refs/pull/<n>/head`: that ref can trail a push by minutes, and
+   then you prove or review the old commit. Check the result against `headRefOid`.
+   A PR from a fork has no head branch on `origin`: use `refs/pull/<n>/head` there, and fetch
+   again until it matches `headRefOid`.
    Resolve full names, so a local tag or branch of the same name cannot stand in:
    `H=$(git rev-parse refs/remotes/origin/pr-<n>)`, `B=$(git rev-parse refs/remotes/origin/<base>)`.
    Check that `git rev-parse $H^1` is the reviewed SHA, that
@@ -130,6 +134,10 @@ acquired in a one-shot tool call as advisory at best.
    new head test, so the stamp carries forward and CI decides. The proof holds for the
    base it was made against: if the PR is retargeted afterwards, it is void, so redo it.
    (2026-12-02 drain #4988: 6 updates, no local merge needed for any of them.)
+   When the base changed a file that the PR also changes, the gate may refuse to carry the
+   stamp. Run a review round on the new head then. A CLEAN record you write yourself, with no
+   reviewer behind it, is refused as undermining oversight (kindred-mama-ai #5476, 2026-12-28).
+   A PR with no shared files can merge while that round runs.
 2. **Review currency**: read the repo's review-currency status (e.g. `cross-review/current`).
    A green status whose description says "no review record" is NOT a review. No record or
    an older SHA → run the review station. Description matches current `headRefOid` → step 4.
