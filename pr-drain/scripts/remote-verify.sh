@@ -38,6 +38,10 @@
 #     half hour of CI). 0 looks once. If the hold on the box ends before the
 #     verify starts (a laptop that slept), the wait starts over.
 #   RV_NO_WAIT=1 starts on firebird without looking at all.
+#   RV_PACKAGES_TOKEN_FILE names a file that holds a read-only GitHub Packages
+#     token. It is shipped as NODE_AUTH_TOKEN for the install and wins over
+#     RV_GH_TOKEN, which ships the whole `gh` login. Exit 96 if it is unreadable
+#     or does not hold exactly one word.
 #   RV_SSH overrides the ssh command for the chosen host (test seam; see
 #   pr-drain/tests/remote-verify.test.sh).
 #
@@ -312,7 +316,17 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   # RV_GH_TOKEN=1: ship `gh auth token` as NODE_AUTH_TOKEN for GitHub Packages installs, via a
   # mode-600 env file outside the repo dir (never on a command line, never logged; removed with $D).
   ENVF=""
-  if [ "${RV_GH_TOKEN:-0}" = 1 ]; then
+  if [ -n "${RV_PACKAGES_TOKEN_FILE:-}" ]; then
+    # read strips the newline; a second word or line would add to the env file.
+    ptok="" extra="" more=""
+    { read -r ptok extra; read -r more || true; } 2>/dev/null < "$RV_PACKAGES_TOKEN_FILE" || true
+    if [ -z "$ptok" ] || [ -n "$extra$more" ]; then
+      echo "RV_PACKAGES_TOKEN_FILE is unreadable or does not hold one token"; fail_clean 96
+    fi
+    printf 'NODE_AUTH_TOKEN=%s\n' "$ptok" | "${SSH[@]}" "umask 077; cat > $D/tok.env" || fail_clean 96
+    unset ptok
+    ENVF="--env-file $D/tok.env"
+  elif [ "${RV_GH_TOKEN:-0}" = 1 ]; then
     { printf 'NODE_AUTH_TOKEN='; gh auth token; } | "${SSH[@]}" "umask 077; cat > $D/tok.env" || fail_clean 96
     ENVF="--env-file $D/tok.env"
   fi

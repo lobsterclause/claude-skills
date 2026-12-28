@@ -86,7 +86,8 @@ case "$cmd" in
     [ -n "${FAKE_SETUP_FAIL:-}" ] && exit 1; exit 0 ;;
   *"rm -rf /b/"*) [ -n "${RMLOG:-}" ] && echo cleanup >> "$RMLOG"; exit 0 ;;
   *"cat > "*"/gitlinks") if [ -n "${GITLINKS:-}" ]; then cat > "$GITLINKS"; else cat >/dev/null; fi; exit 0 ;;
-  *"docker build -q"*|*"tok.env"*) cat >/dev/null; exit 0 ;;
+  *"cat > "*"/tok.env") if [ -n "${TOKLOG:-}" ]; then cat > "$TOKLOG"; else cat >/dev/null; fi; exit 0 ;;
+  *"docker build -q"*) cat >/dev/null; exit 0 ;;
   # The prune: record its arguments and the script it was sent.
   *"bash -s -- "*) if [ -n "${PRUNELOG:-}" ]; then echo "$cmd" > "$PRUNELOG.args"; cat > "$PRUNELOG"; else cat >/dev/null; fi
     [ -n "${FAKE_PRUNE_FAIL:-}" ] && exit 1; exit 0 ;;
@@ -99,7 +100,7 @@ chmod +x "$FSSH"
 run() { # rc ship-dir [env...]
   local rc=$1 ship=$2; shift 2
   # Pin the knobs a caller's shell may have exported; cases override after.
-  env -u RV_CPUS -u RV_WAIT_SECONDS RV_NO_WAIT=0 \
+  env -u RV_CPUS -u RV_WAIT_SECONDS -u RV_PACKAGES_TOKEN_FILE RV_NO_WAIT=0 \
     RV_INCLUDE_UNTRACKED=0 RV_BUILD_IMAGE=0 RV_GH_TOKEN=0 RV_SSH="$FSSH" RV_OUT_DIR="${OUTDIR:-$T/out}" SHIP="$ship" FAKE_RC="$rc" "$@" \
     bash "$S/remote-verify.sh" "${REPO:-$R}" probe "${BOX:-firebird}"
 }
@@ -134,11 +135,11 @@ OUTDIR="$T/out7" run 0 "$T/ship7" 2>/dev/null; check "unopenable log exits 93" 9
 check "unopenable log still writes .out" "verify exit=93" "$(cat "$T/out7/rv-probe.out")"
 
 # A relative RV_SSH resolves from the caller's directory, not the worktree.
-( cd "$T/sp ace" && env GIT_CONFIG_GLOBAL=/dev/null RV_INCLUDE_UNTRACKED=0 RV_BUILD_IMAGE=0 RV_GH_TOKEN=0 RV_SSH=./fake-ssh RV_OUT_DIR="$T/out8" SHIP="$T/ship8" FAKE_RC=0 bash "$S/remote-verify.sh" "$R" probe firebird ); check "relative RV_SSH resolves from caller dir" 0 $?
+( cd "$T/sp ace" && env -u RV_PACKAGES_TOKEN_FILE GIT_CONFIG_GLOBAL=/dev/null RV_INCLUDE_UNTRACKED=0 RV_BUILD_IMAGE=0 RV_GH_TOKEN=0 RV_SSH=./fake-ssh RV_OUT_DIR="$T/out8" SHIP="$T/ship8" FAKE_RC=0 bash "$S/remote-verify.sh" "$R" probe firebird ); check "relative RV_SSH resolves from caller dir" 0 $?
 
 # Image-build mode leaves an earlier verify's log alone.
 echo keep > "$T/out8/rverify-probe.log"
-env RV_GH_TOKEN=0 RV_BUILD_IMAGE=1 RV_SSH="$FSSH" RV_OUT_DIR="$T/out8" bash "$S/remote-verify.sh" "$R" probe firebird >/dev/null
+env -u RV_PACKAGES_TOKEN_FILE RV_GH_TOKEN=0 RV_BUILD_IMAGE=1 RV_SSH="$FSSH" RV_OUT_DIR="$T/out8" bash "$S/remote-verify.sh" "$R" probe firebird >/dev/null
 check "image build keeps the verify log" keep "$(cat "$T/out8/rverify-probe.log")"
 check "image build removes a stale .out" 1 "$(exists "$T/out8/rv-probe.out")"
 
@@ -291,7 +292,7 @@ check "local tar failure cleans the box" cleanup "$(cat "$T/rm11" 2>/dev/null)"
 mkdir -p "$T/out12"; mkfifo "$T/out12/rverify-probe.log"
 cat "$T/out12/rverify-probe.log" > "$T/fifo.txt" & rpid=$!
 # env execs bash, so $pid is the verifier itself.
-env RV_INCLUDE_UNTRACKED=0 RV_BUILD_IMAGE=0 RV_GH_TOKEN=0 RV_SSH="$FSSH" RV_OUT_DIR="$T/out12" SHIP="$T/ship12" FAKE_RC=0 \
+env -u RV_PACKAGES_TOKEN_FILE RV_INCLUDE_UNTRACKED=0 RV_BUILD_IMAGE=0 RV_GH_TOKEN=0 RV_SSH="$FSSH" RV_OUT_DIR="$T/out12" SHIP="$T/ship12" FAKE_RC=0 \
   bash "$S/remote-verify.sh" "$R" probe firebird & pid=$!
 for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 if kill -0 "$pid" 2>/dev/null; then kill "$pid" "$rpid" 2>/dev/null; wait "$pid" "$rpid" 2>/dev/null; check "FIFO log run finishes" finished hung
@@ -580,5 +581,25 @@ gate 1.00 web FLOCK_RC=66 >/dev/null; check "a broken lock is not busy" 1 $?
 gate 1.00 web DOCKER_PS_FAIL=1 >/dev/null; check "docker ps failure is not quiet" 1 $?
 gate 1.00 web LOADAVG_FILE="$GB/none" >/dev/null; check "unreadable load is not quiet" 1 $?
 gate 1.00 web DOCKER_RUN_FAIL=1 >/dev/null; check "a hold that can't start is not quiet" 1 $?
+
+# RV_PACKAGES_TOKEN_FILE: the file's token reaches the box as NODE_AUTH_TOKEN,
+# is used by the container, wins over the gh login and is never logged.
+TK="$T/tok"; mkdir -p "$TK/bin"; printf '#!/bin/bash\necho gh-login-token\n' > "$TK/bin/gh"; chmod +x "$TK/bin/gh"
+printf 'pkg-read-token\n' > "$TK/file"; printf 'pkg-read-token' > "$TK/noeol"
+printf 'a b\n' > "$TK/words"; printf 'a\nb\n' > "$TK/lines"; : > "$TK/empty"
+for f in file noeol; do
+  OUTDIR="$T/out-tok" TOKLOG="$TK/$f.sent" CMDLOG="$TK/$f.cmd" run 0 "$T/ship-tok" PATH="$TK/bin:$PATH" RV_GH_TOKEN=1 RV_PACKAGES_TOKEN_FILE="$TK/$f"
+  check "token file ($f): run passes" 0 $?
+  check "token file ($f): sent as NODE_AUTH_TOKEN" "NODE_AUTH_TOKEN=pkg-read-token" "$(cat "$TK/$f.sent" 2>/dev/null)"
+  grep -q -- "--env-file [^ ]*/tok.env" "$TK/$f.cmd"; check "token file ($f): the container gets it" 0 $?
+  grep -q pkg-read-token "$T/out-tok/rverify-probe.log" "$TK/$f.cmd"; check "token file ($f): not logged, not on a command line" 1 $?
+done
+OUTDIR="$T/out-tok" TOKLOG="$TK/gh.sent" run 0 "$T/ship-tok" PATH="$TK/bin:$PATH" RV_GH_TOKEN=1
+check "without a file RV_GH_TOKEN still ships the login" "NODE_AUTH_TOKEN=gh-login-token" "$(cat "$TK/gh.sent" 2>/dev/null)"
+for f in empty words lines missing; do
+  OUTDIR="$T/out-tok" TOKLOG="$TK/$f.sent" run 0 "$T/ship-tok" RV_PACKAGES_TOKEN_FILE="$TK/$f" 2>/dev/null
+  check "token file ($f): exits 96" 96 $?
+  check "token file ($f): nothing sent" 1 "$(exists "$TK/$f.sent")"
+done
 
 exit $fail
