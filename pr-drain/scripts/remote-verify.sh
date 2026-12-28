@@ -321,7 +321,8 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   if [ -n "${RV_PACKAGES_TOKEN_FILE:-}" ]; then
     # The whole file must be one word: anything after it would add to the env
     # file. A CRLF ending is dropped; any other space or control character fails.
-    ptok=$(cat -- "$RV_PACKAGES_TOKEN_FILE" 2>/dev/null) || ptok=""
+    # tr turns a NUL, which $(...) would drop without a word, into a space.
+    ptok=$({ tr '\0' ' ' < "$RV_PACKAGES_TOKEN_FILE"; } 2>/dev/null) || ptok=""
     ptok=${ptok%$'\r'}
     if [[ ! $ptok =~ ^[[:graph:]]+$ ]]; then
       echo "RV_PACKAGES_TOKEN_FILE is unreadable or does not hold one token"; fail_clean 96
