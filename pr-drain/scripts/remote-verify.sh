@@ -103,6 +103,8 @@ fi
 # A relative RV_OUT_DIR is resolved now, before the `cd "$WT"` below, so
 # the .out and the log land in the same place on every exit path.
 case "$OUTD" in /*) ;; *) OUTD="$PWD/$OUTD";; esac
+# The same for a relative RV_PACKAGES_TOKEN_FILE.
+case "${RV_PACKAGES_TOKEN_FILE:-/}" in /*) ;; *) RV_PACKAGES_TOKEN_FILE="$PWD/$RV_PACKAGES_TOKEN_FILE";; esac
 D=$BASE/$N; LOG=$OUTD/rverify-$N.log; OUT=$OUTD/rv-$N.out; rm -f "$OUT"
 # Image-build mode keeps the last verify's log but not its .out (removed
 # above), so a poller can't read an old result as this run's.
@@ -317,10 +319,11 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   # mode-600 env file outside the repo dir (never on a command line, never logged; removed with $D).
   ENVF=""
   if [ -n "${RV_PACKAGES_TOKEN_FILE:-}" ]; then
-    # read strips the newline; a second word or line would add to the env file.
-    ptok="" extra="" more=""
-    { read -r ptok extra; read -r more || true; } 2>/dev/null < "$RV_PACKAGES_TOKEN_FILE" || true
-    if [ -z "$ptok" ] || [ -n "$extra$more" ]; then
+    # The whole file must be one word: anything after it would add to the env
+    # file. A CRLF ending is dropped; any other space or control character fails.
+    ptok=$(cat -- "$RV_PACKAGES_TOKEN_FILE" 2>/dev/null) || ptok=""
+    ptok=${ptok%$'\r'}
+    if [[ ! $ptok =~ ^[[:graph:]]+$ ]]; then
       echo "RV_PACKAGES_TOKEN_FILE is unreadable or does not hold one token"; fail_clean 96
     fi
     printf 'NODE_AUTH_TOKEN=%s\n' "$ptok" | "${SSH[@]}" "umask 077; cat > $D/tok.env" || fail_clean 96

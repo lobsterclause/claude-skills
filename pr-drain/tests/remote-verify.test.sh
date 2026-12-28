@@ -587,16 +587,19 @@ gate 1.00 web DOCKER_RUN_FAIL=1 >/dev/null; check "a hold that can't start is no
 TK="$T/tok"; mkdir -p "$TK/bin"; printf '#!/bin/bash\necho gh-login-token\n' > "$TK/bin/gh"; chmod +x "$TK/bin/gh"
 printf 'pkg-read-token\n' > "$TK/file"; printf 'pkg-read-token' > "$TK/noeol"
 printf 'a b\n' > "$TK/words"; printf 'a\nb\n' > "$TK/lines"; : > "$TK/empty"
-for f in file noeol; do
+printf 'pkg-read-token\r\n' > "$TK/crlf"; printf 'a\n\nb\n' > "$TK/gap"; printf 'a\tb\n' > "$TK/tab"; printf 'a\rb\n' > "$TK/cr"
+for f in file noeol crlf; do
   OUTDIR="$T/out-tok" TOKLOG="$TK/$f.sent" CMDLOG="$TK/$f.cmd" run 0 "$T/ship-tok" PATH="$TK/bin:$PATH" RV_GH_TOKEN=1 RV_PACKAGES_TOKEN_FILE="$TK/$f"
   check "token file ($f): run passes" 0 $?
   check "token file ($f): sent as NODE_AUTH_TOKEN" "NODE_AUTH_TOKEN=pkg-read-token" "$(cat "$TK/$f.sent" 2>/dev/null)"
   grep -q -- "--env-file [^ ]*/tok.env" "$TK/$f.cmd"; check "token file ($f): the container gets it" 0 $?
   grep -q pkg-read-token "$T/out-tok/rverify-probe.log" "$TK/$f.cmd"; check "token file ($f): not logged, not on a command line" 1 $?
 done
+( cd "$TK" && OUTDIR="$T/out-tok" TOKLOG="$TK/rel.sent" run 0 "$T/ship-tok" RV_PACKAGES_TOKEN_FILE=file ); check "relative token file: run passes" 0 $?
+check "relative token file resolves from caller dir" "NODE_AUTH_TOKEN=pkg-read-token" "$(cat "$TK/rel.sent" 2>/dev/null)"
 OUTDIR="$T/out-tok" TOKLOG="$TK/gh.sent" run 0 "$T/ship-tok" PATH="$TK/bin:$PATH" RV_GH_TOKEN=1
 check "without a file RV_GH_TOKEN still ships the login" "NODE_AUTH_TOKEN=gh-login-token" "$(cat "$TK/gh.sent" 2>/dev/null)"
-for f in empty words lines missing; do
+for f in empty words lines gap tab cr missing; do
   OUTDIR="$T/out-tok" TOKLOG="$TK/$f.sent" run 0 "$T/ship-tok" RV_PACKAGES_TOKEN_FILE="$TK/$f" 2>/dev/null
   check "token file ($f): exits 96" 96 $?
   check "token file ($f): nothing sent" 1 "$(exists "$TK/$f.sent")"
