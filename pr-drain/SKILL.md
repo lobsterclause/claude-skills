@@ -114,6 +114,8 @@ acquired in a one-shot tool call as advisory at best.
    `git fetch origin +refs/heads/<base>:refs/remotes/origin/<base> +refs/heads/<head branch>:refs/remotes/origin/pr-<n>`.
    Fetch the head branch, not `refs/pull/<n>/head`: that ref can trail a push by minutes, and
    then you prove or review the old commit. Check the result against `headRefOid`.
+   A PR from a fork has no head branch on `origin`: use `refs/pull/<n>/head` there, and fetch
+   again until it matches `headRefOid`.
    Resolve full names, so a local tag or branch of the same name cannot stand in:
    `H=$(git rev-parse refs/remotes/origin/pr-<n>)`, `B=$(git rev-parse refs/remotes/origin/<base>)`.
    Check that `git rev-parse $H^1` is the reviewed SHA, that
