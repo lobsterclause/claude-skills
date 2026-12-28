@@ -38,6 +38,10 @@
 #     half hour of CI). 0 looks once. If the hold on the box ends before the
 #     verify starts (a laptop that slept), the wait starts over.
 #   RV_NO_WAIT=1 starts on firebird without looking at all.
+#   RV_PACKAGES_TOKEN_FILE names a file that holds a read-only GitHub Packages
+#     token. It is shipped as NODE_AUTH_TOKEN for the install and wins over
+#     RV_GH_TOKEN, which ships the whole `gh` login. Exit 96 if it is unreadable
+#     or does not hold exactly one word.
 #   RV_SSH overrides the ssh command for the chosen host (test seam; see
 #   pr-drain/tests/remote-verify.test.sh).
 #
@@ -99,6 +103,8 @@ fi
 # A relative RV_OUT_DIR is resolved now, before the `cd "$WT"` below, so
 # the .out and the log land in the same place on every exit path.
 case "$OUTD" in /*) ;; *) OUTD="$PWD/$OUTD";; esac
+# The same for a relative RV_PACKAGES_TOKEN_FILE.
+case "${RV_PACKAGES_TOKEN_FILE:-/}" in /*) ;; *) RV_PACKAGES_TOKEN_FILE="$PWD/$RV_PACKAGES_TOKEN_FILE";; esac
 D=$BASE/$N; LOG=$OUTD/rverify-$N.log; OUT=$OUTD/rv-$N.out; rm -f "$OUT"
 # Image-build mode keeps the last verify's log but not its .out (removed
 # above), so a poller can't read an old result as this run's.
@@ -312,7 +318,19 @@ exec 3> "$LOG" || { echo "cannot write $LOG" >&2; finish 93; }
   # RV_GH_TOKEN=1: ship `gh auth token` as NODE_AUTH_TOKEN for GitHub Packages installs, via a
   # mode-600 env file outside the repo dir (never on a command line, never logged; removed with $D).
   ENVF=""
-  if [ "${RV_GH_TOKEN:-0}" = 1 ]; then
+  if [ -n "${RV_PACKAGES_TOKEN_FILE:-}" ]; then
+    # The whole file must be one word: anything after it would add to the env
+    # file. A CRLF ending is dropped; any other space or control character fails.
+    # tr turns a NUL, which $(...) would drop without a word, into a space.
+    ptok=$({ tr '\0' ' ' < "$RV_PACKAGES_TOKEN_FILE"; } 2>/dev/null) || ptok=""
+    ptok=${ptok%$'\r'}
+    if [[ ! $ptok =~ ^[[:graph:]]+$ ]]; then
+      echo "RV_PACKAGES_TOKEN_FILE is unreadable or does not hold one token"; fail_clean 96
+    fi
+    printf 'NODE_AUTH_TOKEN=%s\n' "$ptok" | "${SSH[@]}" "umask 077; cat > $D/tok.env" || fail_clean 96
+    unset ptok
+    ENVF="--env-file $D/tok.env"
+  elif [ "${RV_GH_TOKEN:-0}" = 1 ]; then
     { printf 'NODE_AUTH_TOKEN='; gh auth token; } | "${SSH[@]}" "umask 077; cat > $D/tok.env" || fail_clean 96
     ENVF="--env-file $D/tok.env"
   fi
