@@ -134,6 +134,10 @@ acquired in a one-shot tool call as advisory at best.
    new head test, so the stamp carries forward and CI decides. The proof holds for the
    base it was made against: if the PR is retargeted afterwards, it is void, so redo it.
    (2026-12-02 drain #4988: 6 updates, no local merge needed for any of them.)
+   A script that runs these steps can stop between the update and the stamp, for example when
+   its session ends. The next run then finds a head with no CLEAN record. Before you order a
+   new review, run the proof above from the last reviewed commit: if it passes, post the
+   carried stamp and go on. (kindred-mama-ai #5545, 2027-01-02.)
    When the base changed a file that the PR also changes, the gate may refuse to carry the
    stamp. Run a review round on the new head then. A CLEAN record you write yourself, with no
    reviewer behind it, is refused as undermining oversight (kindred-mama-ai #5476, 2026-12-28).
@@ -275,6 +279,8 @@ acquired in a one-shot tool call as advisory at best.
      indistinguishable from "the gate cannot fail". **Before trusting any mutation result,
      red or green, confirm the mutant landed via `git diff --numstat`.** This bit two
      independent agents in one drain.
+     Read the result from the runner's own output in the same call. A JSON report left by
+     an earlier run looks like a fresh pass (kindred-mama-ai #5563, 2027-01-02).
    - **A wrapper that announces its own success.** A harness ending in
      `run X; echo "ROUND COMPLETE"` prints that banner even when X rejected its
      arguments and did nothing. Observed: a cross-review round launched with an
